@@ -483,3 +483,35 @@ collateral reserves). No new admin powers; all params remain immutable.
 `ILendingPool` (events + `withdrawCollateralReserves`/`collateralReserves` surface); all
 deploy/test call sites (now build a `Config`); new liquidation tests; invariant handler
 gains collateral-reserve withdrawal.
+
+## II.4 Increment 4 — Optional, strictly-bounded pause guardian
+
+**What.** Add an OPTIONAL emergency pause controlled by an immutable `pauseGuardian`
+(`address(0)` ⇒ no guardian ⇒ the market is fully immutable exactly as the MVP). The
+oracle circuit-breaker (II.2) already covers the "bad data" failure mode; this covers the
+"known exploit / governance emergency" mode that an immutable market otherwise cannot.
+
+**Why production needs it (and the honest trade-off).** A purely immutable market cannot
+respond to a discovered vulnerability. Most production protocols therefore add a pause.
+KinkPool adds one ONLY with a hard bound that preserves the core promise: **the guardian
+can stop new risk-taking but can NEVER trap user funds.**
+
+**Design — the bound is the point.**
+- `paused` blocks ONLY `supply` and `borrow` (new inflows / new debt).
+- It NEVER blocks `withdraw`, `withdrawMax`, `withdrawCollateral`, `repay`, or `liquidate`.
+  Users can always exit, repay, and add collateral to save a position; liquidations (already
+  oracle-guarded) keep protecting suppliers. So a malicious or compromised guardian can at
+  worst freeze new business — it cannot seize, cannot change parameters, and cannot stop you
+  from taking your money out.
+- `pauseGuardian` is immutable and may be `address(0)` (no guardian → unpausable → fully
+  immutable). Functions: `pause()` / `unpause()` (guardian only); `paused` view; events.
+
+**New trust assumption (documented).** If a non-zero `pauseGuardian` is configured, that
+address can halt `supply` and `borrow`. Its power is strictly bounded to those two
+entry points; it has no other authority. A market that wants the original zero-trust
+immutability simply sets `pauseGuardian = address(0)`.
+
+**Scope of change.** `LendingPool` gains `pauseGuardian` (Config field), `paused`,
+`pause`/`unpause`, a `whenNotPaused` guard on `supply`/`borrow`; `ILendingPool` events;
+all `Config` call sites; pause tests; the invariant handler gains pause/unpause plus an
+"exits always work while paused" check.

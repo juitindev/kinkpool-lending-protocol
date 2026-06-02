@@ -65,6 +65,11 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
     /// @notice Protocol's share of seized collateral, taken from the liquidator's bonus
     ///         (WAD, [0, 1e18)). Accrues to `collateralReserves`.
     uint256 public immutable liquidationFee;
+    /// @notice Optional emergency guardian. Immutable; `address(0)` ⇒ no guardian, the
+    ///         market is unpausable and fully immutable. A non-zero guardian may pause ONLY
+    ///         `supply`/`borrow` — it can never block exits/repay/liquidate, change any
+    ///         parameter, or move funds. A strictly-bounded, documented trust seam.
+    address public immutable pauseGuardian;
 
     /* ──────────────────────────── mutable state ───────────────────────────── */
 
@@ -85,6 +90,9 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
     /// @notice Accrued protocol reserves denominated in the COLLATERAL asset, from the
     ///         liquidation fee. Withdrawable by `reserveRecipient` up to the free collateral.
     uint256 public collateralReserves;
+    /// @notice Whether new `supply`/`borrow` are paused by the guardian. Exits are never
+    ///         affected (see `pauseGuardian`).
+    bool public paused;
 
     mapping(address => uint256) public scaledSupplyOf;
     mapping(address => uint256) public scaledBorrowOf;
@@ -109,6 +117,8 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
     error SelfLiquidation();
     error NotReserveRecipient();
     error InsufficientReserves();
+    error NotPauseGuardian();
+    error Paused();
 
     /// @notice Immutable deployment configuration for a market. Grouped into a struct so the
     ///         constructor stays readable and the `MarketFactory` can pass it through.
@@ -122,6 +132,7 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
     /// @param reserveRecipient  Fixed reserve beneficiary; `address(0)` ⇒ no treasury.
     /// @param closeFactor       Max fraction of debt per liquidation, WAD in (0, 1e18].
     /// @param liquidationFee    Protocol share of seized collateral, WAD in [0, 1e18).
+    /// @param pauseGuardian     Optional emergency guardian; `address(0)` ⇒ unpausable.
     struct Config {
         IERC20 borrowAsset;
         IERC20 collateralAsset;
@@ -133,6 +144,7 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
         address reserveRecipient;
         uint256 closeFactor;
         uint256 liquidationFee;
+        address pauseGuardian;
     }
 
     constructor(Config memory c) {
@@ -164,10 +176,41 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
         reserveRecipient = c.reserveRecipient;
         closeFactor = c.closeFactor;
         liquidationFee = c.liquidationFee;
+        // May be address(0): the market is then unpausable (fully immutable).
+        pauseGuardian = c.pauseGuardian;
 
         supplyIndex = WAD;
         borrowIndex = WAD;
         lastAccrualTime = uint40(block.timestamp);
+    }
+
+    /* ──────────────────────── emergency pause (bounded) ────────────────────── */
+
+    /// @dev Blocks the function only while `paused`. Applied to `supply`/`borrow` only.
+    modifier whenNotPaused() {
+        if (paused) revert Paused();
+        _;
+    }
+
+    /// @dev Restricts to the immutable `pauseGuardian`. If it is `address(0)` (no guardian)
+    ///      this can never pass, so the market is permanently unpausable.
+    modifier onlyPauseGuardian() {
+        if (msg.sender != pauseGuardian) revert NotPauseGuardian();
+        _;
+    }
+
+    /// @notice Pause new `supply` and `borrow` (guardian only). Exits, repay, and liquidate
+    ///         are never affected — the guardian can stop new risk-taking but can never trap
+    ///         funds or change parameters.
+    function pause() external onlyPauseGuardian {
+        paused = true;
+        emit PauseSet(true);
+    }
+
+    /// @notice Lift the pause (guardian only).
+    function unpause() external onlyPauseGuardian {
+        paused = false;
+        emit PauseSet(false);
     }
 
     /* ─────────────────────────────── accrual ──────────────────────────────── */
@@ -217,7 +260,7 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
     /* ──────────────────────────── supply side ─────────────────────────────── */
 
     /// @inheritdoc ILendingPool
-    function supply(uint256 amount) external nonReentrant {
+    function supply(uint256 amount) external nonReentrant whenNotPaused {
         if (amount == 0) revert ZeroAmount();
         accrueInterest();
 
@@ -305,7 +348,7 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
     /* ─────────────────────────────── borrowing ────────────────────────────── */
 
     /// @inheritdoc ILendingPool
-    function borrow(uint256 amount) external nonReentrant {
+    function borrow(uint256 amount) external nonReentrant whenNotPaused {
         if (amount == 0) revert ZeroAmount();
         accrueInterest();
 

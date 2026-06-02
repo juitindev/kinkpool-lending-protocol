@@ -28,6 +28,7 @@ interface ILendingPool {
     );
     event ReservesWithdrawn(address indexed recipient, uint256 amount);
     event CollateralReservesWithdrawn(address indexed recipient, uint256 amount);
+    event PauseSet(bool paused);
 
     /* ─────────────────────────── Mutations ──────────────────────────── */
     function supply(uint256 amount) external;
@@ -41,6 +42,8 @@ interface ILendingPool {
     function accrueInterest() external;
     function withdrawReserves(uint256 amount) external;
     function withdrawCollateralReserves(uint256 amount) external;
+    function pause() external;
+    function unpause() external;
 
     /* ───────────────────────────── Views ────────────────────────────── */
     function supplyBalance(address user) external view returns (uint256);

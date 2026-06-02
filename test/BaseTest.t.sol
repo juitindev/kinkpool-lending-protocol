@@ -40,6 +40,7 @@ abstract contract BaseTest is Test {
     address internal borrower = makeAddr("borrower");
     address internal liquidator = makeAddr("liquidator");
     address internal treasury = makeAddr("treasury"); // reserveRecipient
+    address internal guardian = makeAddr("guardian"); // pauseGuardian
 
     function setUp() public virtual {
         usdc = new MockERC20("Mock USDC", "USDC", 18);
@@ -75,7 +76,8 @@ abstract contract BaseTest is Test {
             reserveFactor: RESERVE,
             reserveRecipient: treasury,
             closeFactor: closeFactor,
-            liquidationFee: liquidationFee
+            liquidationFee: liquidationFee,
+            pauseGuardian: guardian
         });
     }
 

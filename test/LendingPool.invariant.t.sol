@@ -119,6 +119,15 @@ contract Handler is Test {
         vm.prank(treasury);
         try pool.withdrawCollateralReserves(amount) {} catch {}
     }
+
+    function togglePause(bool p) external {
+        vm.prank(treasury); // treasury is also the pause guardian here
+        if (p) {
+            try pool.pause() {} catch {}
+        } else {
+            try pool.unpause() {} catch {}
+        }
+    }
 }
 
 /// @notice Protocol-level invariants checked against the handler's random action sequences.
@@ -149,7 +158,8 @@ contract LendingPoolInvariantTest is StdInvariant, Test {
                 reserveFactor: 0.1e18,
                 reserveRecipient: treasury,
                 closeFactor: 0.5e18, // partial liquidations under fuzz
-                liquidationFee: 0.02e18 // 2% protocol liquidation fee → collateralReserves
+                liquidationFee: 0.02e18, // 2% protocol liquidation fee → collateralReserves
+                pauseGuardian: treasury // reuse treasury as guardian for fuzzing
             })
         );
 

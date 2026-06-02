@@ -44,7 +44,8 @@ contract GuardsAndMocksTest is Test {
                 reserveFactor: reserve,
                 reserveRecipient: address(0xBEEF),
                 closeFactor: 1e18,
-                liquidationFee: 0
+                liquidationFee: 0,
+                pauseGuardian: address(0)
             })
         );
     }
@@ -65,7 +66,8 @@ contract GuardsAndMocksTest is Test {
                 reserveFactor: 0.1e18,
                 reserveRecipient: address(0xBEEF),
                 closeFactor: closeFactor,
-                liquidationFee: liquidationFee
+                liquidationFee: liquidationFee,
+                pauseGuardian: address(0)
             })
         );
     }

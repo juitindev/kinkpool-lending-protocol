@@ -163,7 +163,8 @@ contract ReservesTest is BaseTest {
                 reserveFactor: RESERVE,
                 reserveRecipient: address(0),
                 closeFactor: 1e18,
-                liquidationFee: 0
+                liquidationFee: 0,
+                pauseGuardian: address(0)
             })
         );
         assertEq(p.reserveRecipient(), address(0));

@@ -1,9 +1,12 @@
 # KinkPool
 
-A minimal, single-market, over-collateralized lending protocol in Solidity, built with
-Foundry. Its centerpiece is a **standalone kinked interest-rate model**, and its defining
-design choice is that the core pool is **immutable: no admin keys, no pause switch, no
-upgrade proxy.**
+A single-market, over-collateralized lending protocol in Solidity, built with Foundry. Its
+centerpiece is a **standalone kinked interest-rate model**, and its defining design choice
+is that the core pool is **immutable: no upgrade proxy and no settable parameters** — once
+deployed, the rules cannot change. The only authorities are explicitly scoped, immutable,
+and optional (a reserve treasury and an opt-in pause guardian that can halt new
+supply/borrow but can never trap funds), each set once at deploy and documented below; set
+them to `address(0)` for a fully zero-trust market.
 
 ---
 
@@ -72,19 +75,22 @@ multiply by elapsed time. Supplier yield is derived from borrower interest:
 
 ## Immutable by design — a deliberate trust statement
 
-The core [`LendingPool`](src/LendingPool.sol) has **no `owner`, no `pause`, no setters, and
-no upgrade slot.** Every risk parameter — collateral factor, liquidation bonus, reserve
-factor, the rate model, the oracle — is fixed in the constructor and can never be changed.
+The core [`LendingPool`](src/LendingPool.sol) has **no upgrade slot and no setters.** Every
+risk parameter — collateral factor, liquidation bonus, reserve factor, close factor,
+liquidation fee, the rate model, the oracle — is fixed in the constructor and can never be
+changed.
 
 This is intentional, and it is the point. "The rules cannot be changed" is a claim that
 many protocols make and few actually satisfy, because an upgradeable proxy or an admin key
 means the rules *can* be changed by whoever holds that key. KinkPool makes the stronger
-commitment: once deployed, the contract's behavior is frozen. There is no privileged
-address that can seize funds, alter parameters, or halt the market. What you audit is what
-runs, forever.
+commitment: once deployed, the contract's parameters and logic are frozen, and **no address
+can seize funds, alter parameters, or trap your withdrawals.**
 
-The single, deliberate exception is the price oracle (below), which is flagged as the
-MVP's trust seam rather than hidden.
+Production needs a few capabilities a purely frozen contract cannot offer (collecting
+revenue, responding to an emergency). KinkPool adds them as **explicitly scoped, immutable,
+optional** authorities rather than hiding centralization: a reserve treasury and a pause
+guardian (next section), plus the price oracle (the trust seam, below). Each is fixed at
+deploy, each is strictly bounded, and each can be set to `address(0)` to opt out entirely.
 
 > **Production status (Phase 2).** KinkPool is being extended toward production grade. The
 > per-market `LendingPool` stays 100% immutable; production features add **explicitly
@@ -99,6 +105,12 @@ MVP's trust seam rather than hidden.
   market, or touch supplier/borrower principal. Set it to `address(0)` for a fully
   immutable, no-treasury market where reserves stay permanently stranded (the MVP
   behavior). This is a bounded, documented trust seam — not an admin key over the market.
+- **Pause guardian (`pauseGuardian`).** An optional, immutable address that can pause ONLY
+  `supply` and `borrow` (new inflows / new debt). It can **never** block `withdraw`,
+  `withdrawCollateral`, `repay`, or `liquidate`, so it can never trap user funds or stop
+  you from exiting or repaying; it also cannot change any parameter or move any funds. This
+  is the deliberate bound that lets an otherwise-immutable market respond to an emergency
+  without becoming custodial. Set it to `address(0)` for a permanently unpausable market.
 
 ---
 
@@ -186,7 +198,7 @@ src/
 ├── oracle/MockPriceOracle.sol     # owner-settable price — the MVP trust seam
 └── mocks/MockERC20.sol            # 18-decimal faucet token (USDC/WETH stand-ins)
 
-test/                              # 120 tests: unit, scenario, fuzz, stateful invariants
+test/                              # 127 tests: unit, scenario, fuzz, stateful invariants
 script/Deploy.s.sol                # Sepolia-ready deployment
 docs/                              # architecture.md (as-built) + iteration notes
 ```
@@ -208,7 +220,7 @@ forge install OpenZeppelin/openzeppelin-contracts@v5.1.0
 
 # 3. build & test
 forge build
-forge test            # 120 tests
+forge test            # 127 tests
 forge coverage        # InterestRateModel 100%; LendingPool ~97% lines
 ```
 
@@ -249,7 +261,7 @@ A suggested demo loop: supply USDC → post WETH → borrow → lower the oracle
   withdrawable only by the fixed, immutable `reserveRecipient` (treasury), capped at the
   reserve balance and liquid cash. Interest is credited to suppliers/reserves from the
   *realized* debt-value delta, so the conservation identities hold exactly under fuzzing.
-- **Coverage:** 120 tests including stateful invariants (solvency / no money printed,
+- **Coverage:** 127 tests including stateful invariants (solvency / no money printed,
   reserve conservation, monotonic indices, collateral fully backed) run over 128k
   randomized calls per invariant, holding exactly with no rounding tolerance.
 

@@ -74,7 +74,8 @@ contract DeployChainlink is Script {
                 reserveFactor: reserve,
                 reserveRecipient: reserveRecipient,
                 closeFactor: closeFactor,
-                liquidationFee: liquidationFee
+                liquidationFee: liquidationFee,
+                pauseGuardian: vm.envOr("PAUSE_GUARDIAN", address(0))
             })
         );
 

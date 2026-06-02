@@ -77,7 +77,8 @@ contract Deploy is Script {
                 reserveFactor: reserve,
                 reserveRecipient: reserveRecipient,
                 closeFactor: _envOr("POOL_CLOSE_FACTOR", DEFAULT_CLOSE_FACTOR),
-                liquidationFee: _envOr("POOL_LIQUIDATION_FEE", DEFAULT_LIQUIDATION_FEE)
+                liquidationFee: _envOr("POOL_LIQUIDATION_FEE", DEFAULT_LIQUIDATION_FEE),
+                pauseGuardian: vm.envOr("PAUSE_GUARDIAN", address(0))
             })
         );
 

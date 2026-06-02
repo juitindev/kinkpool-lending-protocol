@@ -57,7 +57,8 @@ contract FeeOnTransferTest is Test {
                 reserveFactor: 0.1e18,
                 reserveRecipient: address(0xBEEF),
                 closeFactor: 1e18,
-                liquidationFee: 0
+                liquidationFee: 0,
+                pauseGuardian: address(0)
             })
         );
         fUsdc.mint(supplier, 1_000_000e18);

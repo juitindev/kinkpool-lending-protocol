@@ -20,10 +20,10 @@ fully green:
 - [x] **P3. Configurable partial liquidations** — immutable `closeFactor` caps how much of
       a position one liquidation may repay; a protocol liquidation fee is routed to
       reserves; full-close path for dust/bad-debt positions. ✅ Increment 3.
-- [~] **P4. Oracle circuit-breaker integration** — risk-sensitive actions (borrow,
+- [x] **P4. Oracle circuit-breaker integration** — risk-sensitive actions (borrow,
       withdraw collateral, liquidate) fail closed when the oracle is stale/invalid
-      ✅ (delivered by the fail-closed Chainlink adapter in Increment 2); REMAINING: the
-      optional, opt-in, strictly-bounded pause guardian (set immutably, may be address(0)).
+      ✅ (Increment 2); plus the optional, strictly-bounded pause guardian (immutable, may
+      be address(0); pauses supply/borrow only, never exits) ✅ Increment 4.
 - [ ] **P5. Multi-market** — a permissioned `MarketFactory` + on-chain registry deploys
       isolated, individually-immutable markets. The factory owner can only CREATE markets,
       never alter or pause existing ones. Isolation documented (no cross-collateral).
@@ -96,7 +96,15 @@ via `withdrawCollateralReserves`. Refactor the `LendingPool` constructor to a `C
 struct (8→10 params; the factory will reuse it). No new trust assumption; all params stay
 immutable. Strengthen the collateral-backing invariant to include `collateralReserves`.
 
+### Increment 4 — Bounded pause guardian (P4 remainder)  ·  STATUS: DONE ✅ (+7 tests, 127 total)
+**Decision.** Optional immutable `pauseGuardian` (`address(0)` ⇒ none ⇒ fully immutable).
+`paused` blocks ONLY `supply`/`borrow`; it NEVER blocks `withdraw`/`withdrawCollateral`/
+`repay`/`liquidate`, so the guardian can stop new risk-taking but can never trap funds or
+change parameters. The oracle circuit-breaker half of P4 already shipped in Increment 2.
+**Trust:** a non-zero guardian can pause the two entry points only. **Files:** LendingPool
+(`pauseGuardian`, `paused`, `pause`/`unpause`, `whenNotPaused` on supply/borrow),
+ILendingPool events, all Config call sites, pause tests, invariant handler pause action.
+
 ### Remaining increments (planned)
-- **Increment 4 — Oracle circuit-breaker + bounded pause guardian (P4).**
 - **Increment 5 — Multi-market factory + registry (P5).**
 - **Increment 6 — Hardening: NatSpec, gas, events, deeper invariants, docs/deploy (P6/P7).**
