@@ -86,6 +86,20 @@ runs, forever.
 The single, deliberate exception is the price oracle (below), which is flagged as the
 MVP's trust seam rather than hidden.
 
+> **Production status (Phase 2).** KinkPool is being extended toward production grade. The
+> per-market `LendingPool` stays 100% immutable; production features add **explicitly
+> scoped, documented** trust seams, each fixed at deploy. See `docs/next-steps.md` for the
+> live roadmap and `docs/architecture.md` Part II for each design decision.
+
+### Production trust additions
+
+- **Reserve treasury (`reserveRecipient`).** A fixed, immutable beneficiary set at deploy.
+  It may withdraw ONLY accrued protocol reserves (the `reserveFactor` slice of interest),
+  capped at `totalReserves` and at liquid `cash`. It cannot change parameters, pause the
+  market, or touch supplier/borrower principal. Set it to `address(0)` for a fully
+  immutable, no-treasury market where reserves stay permanently stranded (the MVP
+  behavior). This is a bounded, documented trust seam — not an admin key over the market.
+
 ---
 
 ## Trust model — the price oracle is the one trust seam
@@ -157,7 +171,7 @@ src/
 ├── oracle/MockPriceOracle.sol     # owner-settable price — the MVP trust seam
 └── mocks/MockERC20.sol            # 18-decimal faucet token (USDC/WETH stand-ins)
 
-test/                              # 75 tests: unit, scenario, fuzz, stateful invariants
+test/                              # 87 tests: unit, scenario, fuzz, stateful invariants
 script/Deploy.s.sol                # Sepolia-ready deployment
 docs/                              # architecture.md (as-built) + iteration notes
 ```
@@ -179,7 +193,7 @@ forge install OpenZeppelin/openzeppelin-contracts@v5.1.0
 
 # 3. build & test
 forge build
-forge test            # 75 tests
+forge test            # 87 tests
 forge coverage        # InterestRateModel 100%; LendingPool ~97% lines
 ```
 
@@ -216,10 +230,13 @@ A suggested demo loop: supply USDC → post WETH → borrow → lower the oracle
   tolerate fee-on-transfer tokens.
 - **Rounding always favors the protocol:** debt rounds up, redemptions round down, seized
   collateral rounds down — no dust-draining.
-- **Reserves:** a `reserveFactor` slice of interest accrues to the pool as an
-  un-withdrawable buffer (there is no treasury withdrawal in the MVP, by design).
-- **Coverage:** 75 tests including stateful invariants (solvency / no money printed,
-  monotonic indices, collateral fully backed) run over 128k randomized calls per invariant.
+- **Reserves:** a `reserveFactor` slice of interest is realized into `totalReserves` and is
+  withdrawable only by the fixed, immutable `reserveRecipient` (treasury), capped at the
+  reserve balance and liquid cash. Interest is credited to suppliers/reserves from the
+  *realized* debt-value delta, so the conservation identities hold exactly under fuzzing.
+- **Coverage:** 87 tests including stateful invariants (solvency / no money printed,
+  reserve conservation, monotonic indices, collateral fully backed) run over 128k
+  randomized calls per invariant, holding exactly with no rounding tolerance.
 
 ---
 

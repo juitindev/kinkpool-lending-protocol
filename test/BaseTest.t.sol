@@ -37,6 +37,7 @@ abstract contract BaseTest is Test {
     address internal supplier2 = makeAddr("supplier2");
     address internal borrower = makeAddr("borrower");
     address internal liquidator = makeAddr("liquidator");
+    address internal treasury = makeAddr("treasury"); // reserveRecipient
 
     function setUp() public virtual {
         usdc = new MockERC20("Mock USDC", "USDC", 18);
@@ -44,7 +45,14 @@ abstract contract BaseTest is Test {
         oracle = new MockPriceOracle(INIT_PRICE);
         irm = new InterestRateModel(BASE, SLOPE1, SLOPE2, KINK);
         pool = new LendingPool(
-            IERC20(address(usdc)), IERC20(address(weth)), irm, oracle, CF, LIQ_BONUS, RESERVE
+            IERC20(address(usdc)),
+            IERC20(address(weth)),
+            irm,
+            oracle,
+            CF,
+            LIQ_BONUS,
+            RESERVE,
+            treasury
         );
 
         // Fund actors generously.

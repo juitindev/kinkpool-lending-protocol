@@ -379,3 +379,17 @@ withdrawal can never break supplier redemption beyond what cash already constrai
 **New trust assumption (documented).** `reserveRecipient` can pull accrued reserves and
 nothing else; it is immutable and cannot change params, pause, or reach principal. A
 `address(0)` recipient means no treasury (stranded reserves).
+
+**As-built correctness refinement.** Making reserves withdrawable removed the buffer that
+had masked a latent dust-level rounding leak in the MVP. The MVP credited supplier/reserve
+interest from `interest = floor(borrows·growth)`, but the borrow index only bumps by
+`floor(bIndex·growth)`; the realized debt-value increase can therefore be a few wei *less*
+than the distributed `interest` (the gap scales with `totalScaledBorrow/1e18`). With
+reserves stranded this was invisible; once they are withdrawable, solvency breaks by dust.
+Fixed by computing interest from the **realized** debt-value delta — bump the index first,
+then `interest = totalBorrowAssets() − borrowsBefore` — so suppliers + reserves are never
+credited more than borrowers actually owe. The state path (`accrueInterest`) and the view
+mirror (`_previewIndices`) use the identical computation. Result: the conservation
+identities `cash + borrows ≥ supply` and `cash + borrows ≥ supply + reserves` now hold
+EXACTLY (no tolerance) across 128k randomized fuzz calls, including active reserve
+withdrawals.

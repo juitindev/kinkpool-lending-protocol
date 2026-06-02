@@ -40,7 +40,8 @@ contract GuardsAndMocksTest is Test {
             MockPriceOracle(oracle_),
             cf,
             bonus,
-            reserve
+            reserve,
+            address(0xBEEF) // reserveRecipient (treasury)
         );
     }
 

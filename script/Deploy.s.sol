@@ -54,6 +54,9 @@ contract Deploy is Script {
         uint256 bonus = _envOr("POOL_LIQUIDATION_BONUS", DEFAULT_LIQUIDATION_BONUS);
         uint256 reserve = _envOr("POOL_RESERVE_FACTOR", DEFAULT_RESERVE_FACTOR);
         uint256 price = _envOr("ORACLE_INIT_PRICE", DEFAULT_ORACLE_PRICE);
+        // Reserve beneficiary (treasury). Defaults to the deployer; set address(0) for a
+        // fully-immutable no-treasury market where reserves remain stranded.
+        address reserveRecipient = vm.envOr("RESERVE_RECIPIENT", msg.sender);
 
         vm.startBroadcast();
 
@@ -68,12 +71,14 @@ contract Deploy is Script {
             d.oracle,
             cf,
             bonus,
-            reserve
+            reserve,
+            reserveRecipient
         );
 
         vm.stopBroadcast();
 
         _log(d, cf, bonus, reserve, price);
+        console2.log("reserveRecipient    :", reserveRecipient);
     }
 
     function _envOr(string memory key, uint256 dflt) internal view returns (uint256) {

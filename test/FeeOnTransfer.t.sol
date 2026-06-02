@@ -47,7 +47,14 @@ contract FeeOnTransferTest is Test {
         oracle = new MockPriceOracle(2_000e18);
         irm = new InterestRateModel(0, 0.04e18, 0.75e18, 0.8e18);
         pool = new LendingPool(
-            IERC20(address(fUsdc)), IERC20(address(weth)), irm, oracle, 0.75e18, 1.08e18, 0.1e18
+            IERC20(address(fUsdc)),
+            IERC20(address(weth)),
+            irm,
+            oracle,
+            0.75e18,
+            1.08e18,
+            0.1e18,
+            address(0xBEEF)
         );
         fUsdc.mint(supplier, 1_000_000e18);
     }

@@ -16,14 +16,22 @@ contract Handler is Test {
     MockERC20 public usdc;
     MockERC20 public weth;
     MockPriceOracle public oracle;
+    address public treasury;
 
     address[] public actors;
 
-    constructor(LendingPool pool_, MockERC20 usdc_, MockERC20 weth_, MockPriceOracle oracle_) {
+    constructor(
+        LendingPool pool_,
+        MockERC20 usdc_,
+        MockERC20 weth_,
+        MockPriceOracle oracle_,
+        address treasury_
+    ) {
         pool = pool_;
         usdc = usdc_;
         weth = weth_;
         oracle = oracle_;
+        treasury = treasury_;
 
         actors.push(makeAddr("alice"));
         actors.push(makeAddr("bob"));
@@ -99,6 +107,12 @@ contract Handler is Test {
         vm.warp(block.timestamp + dt);
         pool.accrueInterest();
     }
+
+    function withdrawReserves(uint256 amount) external {
+        amount = bound(amount, 1, 1e24);
+        vm.prank(treasury);
+        try pool.withdrawReserves(amount) {} catch {}
+    }
 }
 
 /// @notice Protocol-level invariants checked against the handler's random action sequences.
@@ -117,12 +131,21 @@ contract LendingPoolInvariantTest is StdInvariant, Test {
         weth = new MockERC20("Mock WETH", "WETH", 18);
         oracle = new MockPriceOracle(2_000e18);
         irm = new InterestRateModel(0, 0.04e18, 0.75e18, 0.8e18);
+        address treasury = makeAddr("treasury");
         pool = new LendingPool(
-            IERC20(address(usdc)), IERC20(address(weth)), irm, oracle, 0.75e18, 1.08e18, 0.1e18
+            IERC20(address(usdc)),
+            IERC20(address(weth)),
+            irm,
+            oracle,
+            0.75e18,
+            1.08e18,
+            0.1e18,
+            treasury
         );
 
-        // The handler owns the oracle so it can move the price during fuzzing.
-        oracle.transferOwnership(address(handler = new Handler(pool, usdc, weth, oracle)));
+        // The handler owns the oracle so it can move the price during fuzzing, and knows the
+        // treasury address so it can exercise reserve withdrawals.
+        oracle.transferOwnership(address(handler = new Handler(pool, usdc, weth, oracle, treasury)));
 
         targetContract(address(handler));
     }
@@ -130,6 +153,15 @@ contract LendingPoolInvariantTest is StdInvariant, Test {
     /// @notice No money is printed: claimable supply never exceeds cash + outstanding debt.
     function invariant_solvency() public view {
         assertGe(pool.cash() + pool.totalBorrowAssets(), pool.totalSupplyAssets());
+    }
+
+    /// @notice Reserve conservation: suppliers' claim plus protocol reserves are always
+    ///         fully backed by cash + outstanding debt (rounding only ever favors backing).
+    function invariant_reserveConservation() public view {
+        assertGe(
+            pool.cash() + pool.totalBorrowAssets(),
+            pool.totalSupplyAssets() + pool.accruedReserves()
+        );
     }
 
     /// @notice Indices are monotonic non-decreasing and never fall below their 1e18 start.

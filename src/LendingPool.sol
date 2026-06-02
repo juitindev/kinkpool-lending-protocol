@@ -54,6 +54,11 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
     uint256 public immutable liquidationBonus;
     /// @notice Fraction of borrower interest retained as protocol reserves (WAD, e.g. 0.10e18).
     uint256 public immutable reserveFactor;
+    /// @notice Fixed beneficiary allowed to withdraw accrued reserves. Immutable; may be
+    ///         `address(0)`, in which case reserves accrue but can never be withdrawn
+    ///         (stranded, exactly the MVP behavior). It is a bounded trust seam: it can
+    ///         touch ONLY reserves, never parameters, pause, or supplier/borrower principal.
+    address public immutable reserveRecipient;
 
     /* ──────────────────────────── mutable state ───────────────────────────── */
 
@@ -67,6 +72,10 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
     uint256 public totalScaledBorrow;
     /// @notice Timestamp of the last interest accrual.
     uint40 public lastAccrualTime;
+    /// @notice Accrued protocol reserves, denominated in borrow-asset underlying units.
+    ///         Realized (not index-scaled): the reserve cut of interest accumulates here
+    ///         and is withdrawable by `reserveRecipient` up to the liquid `cash`.
+    uint256 public totalReserves;
 
     mapping(address => uint256) public scaledSupplyOf;
     mapping(address => uint256) public scaledBorrowOf;
@@ -87,6 +96,8 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
     error Undercollateralized();
     error PositionHealthy();
     error SelfLiquidation();
+    error NotReserveRecipient();
+    error InsufficientReserves();
 
     /// @param borrowAsset_       ERC20 supplied/borrowed (18-decimal in MVP).
     /// @param collateralAsset_   ERC20 posted as collateral (18-decimal in MVP).
@@ -95,6 +106,7 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
     /// @param collateralFactor_  LTV cap, WAD in (0, 1e18).
     /// @param liquidationBonus_  Liquidator bonus, WAD ≥ 1e18.
     /// @param reserveFactor_     Reserve cut of interest, WAD in [0, 1e18).
+    /// @param reserveRecipient_  Fixed reserve beneficiary; `address(0)` ⇒ no treasury.
     constructor(
         IERC20 borrowAsset_,
         IERC20 collateralAsset_,
@@ -102,7 +114,8 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
         IPriceOracle oracle_,
         uint256 collateralFactor_,
         uint256 liquidationBonus_,
-        uint256 reserveFactor_
+        uint256 reserveFactor_,
+        address reserveRecipient_
     ) {
         if (
             address(borrowAsset_) == address(0) || address(collateralAsset_) == address(0)
@@ -126,6 +139,8 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
         collateralFactor = collateralFactor_;
         liquidationBonus = liquidationBonus_;
         reserveFactor = reserveFactor_;
+        // May be address(0): reserves then accrue but are permanently unwithdrawable.
+        reserveRecipient = reserveRecipient_;
 
         supplyIndex = WAD;
         borrowIndex = WAD;
@@ -141,31 +156,39 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
         uint256 dt = block.timestamp - lastAccrualTime;
         if (dt == 0) return;
 
-        uint256 borrows = _totalBorrowAssets();
+        uint256 borrowsBefore = _totalBorrowAssets();
         uint256 interestAccrued;
+        uint256 reserveAccrued;
 
-        if (borrows > 0) {
+        if (borrowsBefore > 0) {
             uint256 cashNow = borrowAsset.balanceOf(address(this));
-            uint256 ratePerSecond = rateModel.borrowRatePerSecond(cashNow, borrows);
+            uint256 ratePerSecond = rateModel.borrowRatePerSecond(cashNow, borrowsBefore);
             // WAD-scaled fractional growth over the elapsed window.
             uint256 growthFactor = ratePerSecond * dt;
 
-            // Interest added to outstanding debt (rounds down → never over-charges debt).
-            interestAccrued = borrows.mulDiv(growthFactor, WAD);
-
-            // Borrow index compounds by the same fractional growth.
+            // Borrow index compounds by the fractional growth.
             borrowIndex += borrowIndex.mulDiv(growthFactor, WAD);
 
-            // Suppliers receive interest net of the reserve cut; the reserve slice is left
-            // in the contract as un-withdrawable reserves (no treasury in the MVP).
+            // Interest is the REALIZED increase in outstanding debt value (recomputed from
+            // the bumped index), NOT a separately-floored `borrows·growth`. Crediting the
+            // exact realized delta is what keeps the conservation identity tight: suppliers
+            // and reserves can never be credited more interest than borrowers actually owe.
+            interestAccrued = _totalBorrowAssets() - borrowsBefore;
+
+            // Suppliers receive interest net of the reserve cut; the remainder (the reserve
+            // slice plus any rounding remainder, protocol-favorable) is realized into
+            // `totalReserves` and is later withdrawable by `reserveRecipient`.
+            uint256 supplyInterest;
             if (totalScaledSupply > 0) {
-                uint256 supplyInterest = interestAccrued.mulDiv(WAD - reserveFactor, WAD);
+                supplyInterest = interestAccrued.mulDiv(WAD - reserveFactor, WAD);
                 supplyIndex += supplyInterest.mulDiv(WAD, totalScaledSupply);
             }
+            reserveAccrued = interestAccrued - supplyInterest;
+            totalReserves += reserveAccrued;
         }
 
         lastAccrualTime = uint40(block.timestamp);
-        emit AccrueInterest(borrowIndex, supplyIndex, interestAccrued);
+        emit AccrueInterest(borrowIndex, supplyIndex, interestAccrued, reserveAccrued);
     }
 
     /* ──────────────────────────── supply side ─────────────────────────────── */
@@ -374,7 +397,44 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
         emit Liquidate(msg.sender, borrower, received, seize);
     }
 
+    /* ────────────────────────────── reserves ──────────────────────────────── */
+
+    /// @dev Restricts a call to the fixed `reserveRecipient`. If the recipient is
+    ///      `address(0)` (no treasury) this can never pass, so reserves stay stranded.
+    modifier onlyReserveRecipient() {
+        if (msg.sender != reserveRecipient) revert NotReserveRecipient();
+        _;
+    }
+
+    /// @inheritdoc ILendingPool
+    /// @notice Withdraw accrued protocol reserves to the `reserveRecipient`.
+    /// @dev Accrues first, then transfers `min(amount, totalReserves)` capped at liquid
+    ///      `cash`. Pass `type(uint256).max` to sweep the maximum currently withdrawable.
+    ///      Bounded by design: this can only ever move the reserve slice, never principal —
+    ///      `amount ≤ totalReserves` guarantees supplier/borrower funds are untouched, and
+    ///      `amount ≤ cash` preserves the solvency relationship for the remaining cash.
+    function withdrawReserves(uint256 amount) external nonReentrant onlyReserveRecipient {
+        accrueInterest();
+
+        uint256 reserves = totalReserves;
+        uint256 toWithdraw = amount > reserves ? reserves : amount;
+        if (toWithdraw == 0) revert ZeroAmount();
+        if (toWithdraw > _cash()) revert InsufficientLiquidity();
+
+        totalReserves = reserves - toWithdraw;
+        borrowAsset.safeTransfer(reserveRecipient, toWithdraw);
+
+        emit ReservesWithdrawn(reserveRecipient, toWithdraw);
+    }
+
     /* ─────────────────────────────── views ────────────────────────────────── */
+
+    /// @inheritdoc ILendingPool
+    /// @notice Reserves as they would be after accruing interest to the current block.
+    function accruedReserves() external view returns (uint256) {
+        (,, uint256 reserves) = _previewIndices();
+        return reserves;
+    }
 
     /// @inheritdoc ILendingPool
     function supplyBalance(address user) external view returns (uint256) {
@@ -388,13 +448,13 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
 
     /// @inheritdoc ILendingPool
     function totalSupplyAssets() external view returns (uint256) {
-        (uint256 sIndex,) = _previewIndices();
+        (uint256 sIndex,,) = _previewIndices();
         return totalScaledSupply.mulDiv(sIndex, WAD);
     }
 
     /// @inheritdoc ILendingPool
     function totalBorrowAssets() external view returns (uint256) {
-        (, uint256 bIndex) = _previewIndices();
+        (, uint256 bIndex,) = _previewIndices();
         return totalScaledBorrow.mulDiv(bIndex, WAD);
     }
 
@@ -406,7 +466,7 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
     /// @inheritdoc ILendingPool
     /// @notice Current utilization using freshly-previewed (accrued) borrows.
     function utilization() external view returns (uint256) {
-        (, uint256 bIndex) = _previewIndices();
+        (, uint256 bIndex,) = _previewIndices();
         uint256 borrows = totalScaledBorrow.mulDiv(bIndex, WAD);
         return rateModel.utilizationRate(_cash(), borrows);
     }
@@ -450,39 +510,47 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
 
     /// @dev Supplier balance as it would be after accruing to `block.timestamp`.
     function _accruedSupplyBalance(address user) internal view returns (uint256) {
-        (uint256 sIndex,) = _previewIndices();
+        (uint256 sIndex,,) = _previewIndices();
         return scaledSupplyOf[user].mulDiv(sIndex, WAD);
     }
 
     /// @dev Borrower balance as it would be after accruing to `block.timestamp`.
     function _accruedBorrowBalance(address user) internal view returns (uint256) {
-        (, uint256 bIndex) = _previewIndices();
+        (, uint256 bIndex,) = _previewIndices();
         return scaledBorrowOf[user].mulDiv(bIndex, WAD);
     }
 
     /// @dev Pure read-only mirror of `accrueInterest` so view getters report up-to-date
-    ///      numbers without requiring a state-changing call first. Returns the indices the
-    ///      pool would have after accruing to the current block.
-    function _previewIndices() internal view returns (uint256 sIndex, uint256 bIndex) {
+    ///      numbers without requiring a state-changing call first. Returns the indices and
+    ///      reserves the pool would have after accruing to the current block.
+    function _previewIndices()
+        internal
+        view
+        returns (uint256 sIndex, uint256 bIndex, uint256 reserves)
+    {
         sIndex = supplyIndex;
         bIndex = borrowIndex;
+        reserves = totalReserves;
 
         uint256 dt = block.timestamp - lastAccrualTime;
-        if (dt == 0) return (sIndex, bIndex);
+        if (dt == 0) return (sIndex, bIndex, reserves);
 
-        uint256 borrows = totalScaledBorrow.mulDiv(bIndex, WAD);
-        if (borrows == 0) return (sIndex, bIndex);
+        uint256 borrowsBefore = totalScaledBorrow.mulDiv(bIndex, WAD);
+        if (borrowsBefore == 0) return (sIndex, bIndex, reserves);
 
-        uint256 ratePerSecond = rateModel.borrowRatePerSecond(_cash(), borrows);
+        uint256 ratePerSecond = rateModel.borrowRatePerSecond(_cash(), borrowsBefore);
         uint256 growthFactor = ratePerSecond * dt;
 
-        uint256 interestAccrued = borrows.mulDiv(growthFactor, WAD);
         bIndex += bIndex.mulDiv(growthFactor, WAD);
+        // Realized debt-value delta (mirrors `accrueInterest` exactly).
+        uint256 interestAccrued = totalScaledBorrow.mulDiv(bIndex, WAD) - borrowsBefore;
 
+        uint256 supplyInterest;
         if (totalScaledSupply > 0) {
-            uint256 supplyInterest = interestAccrued.mulDiv(WAD - reserveFactor, WAD);
+            supplyInterest = interestAccrued.mulDiv(WAD - reserveFactor, WAD);
             sIndex += supplyInterest.mulDiv(WAD, totalScaledSupply);
         }
+        reserves += interestAccrued - supplyInterest;
     }
 
     /* ─────────────────────────── internal: transfers ──────────────────────── */

@@ -11,9 +11,9 @@ model, mock oracle, 75 passing tests.
 Phase 2 is done when every box is checked, `forge build` is clean, and `forge test` is
 fully green:
 
-- [ ] **P1. Reserves & treasury** — interest reserve slice is tracked as a real protocol
+- [x] **P1. Reserves & treasury** — interest reserve slice is tracked as a real protocol
       liability and is withdrawable by a fixed, immutable `reserveRecipient` (treasury).
-      No longer stranded cash. Documented trust beneficiary.
+      No longer stranded cash. Documented trust beneficiary. ✅ Increment 1.
 - [ ] **P2. Real oracle adapter** — `ChainlinkPriceOracle` implementing `IPriceOracle`,
       with decimal normalization, staleness/heartbeat checks, positive-price and bounds
       validation; fail-closed on bad data. Mock aggregator for tests.
@@ -40,7 +40,7 @@ Each item below maps to one (or more) increments. Increments are small, logged h
 
 ## Increment log
 
-### Increment 1 — Reserves & treasury (P1)  ·  STATUS: IN PROGRESS
+### Increment 1 — Reserves & treasury (P1)  ·  STATUS: DONE ✅ (87 tests green)
 **Decision.** Stop treating the `reserveFactor` slice of interest as stranded cash. Track
 it as `totalReserves` (underlying units) and let a fixed `reserveRecipient` (set once in
 the constructor, may be `address(0)` for a no-treasury fully-stranded market) withdraw up
@@ -62,6 +62,17 @@ totalReserves` (modulo rounding). Reserve rounding remainder is assigned to rese
 **Scope of change.** `LendingPool` constructor gains a `reserveRecipient` param;
 `accrueInterest` increments `totalReserves`; add `withdrawReserves`, `accruedReserves()`
 view, events. Update all deploy/test call sites.
+
+**Correctness refinement found during build (kept).** Tracking reserves as a real
+liability surfaced a latent rounding leak that the MVP's stranded reserves had masked:
+crediting suppliers/reserves from a separately-floored `borrows·growth` could exceed the
+*realized* increase in debt value by ~O(totalScaledBorrow/1e18) wei, so once the reserve
+buffer is withdrawable the solvency invariant breaks by dust. Fixed by crediting interest
+from the **realized borrow-value delta** (recompute debt value after bumping the index;
+`interest = borrowsAfter − borrowsBefore`). Both invariants (`solvency`,
+`reserveConservation`) now hold EXACTLY over 128k fuzz calls — no tolerance. Added a
+`withdrawReserves` action to the invariant handler so the buffer is actively drained during
+fuzzing.
 
 ### Remaining increments (planned)
 - **Increment 2 — Chainlink oracle adapter (P2).**
