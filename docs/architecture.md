@@ -1,10 +1,12 @@
 # KinkPool MVP — Architecture (as built)
 
 > **Status: AS-BUILT.** This document started as the v1 specification and has been folded
-> forward to match the shipped implementation. Where the build refined the v1 design, the
-> change is described inline and recorded in `docs/architecture-iter-01.md`. The protocol
-> builds with `forge build`, and 75 tests pass with `forge test` (InterestRateModel 100%
-> coverage; LendingPool ~97% lines).
+> forward to match the shipped implementation. Part I below is the MVP (Phase 1); **Part II
+> is the production expansion (Phase 2)** and is the current as-built design — read it for
+> reserves/treasury, the Chainlink oracle, partial liquidations, the pause guardian, and the
+> multi-market factory. The protocol builds with `forge build` (via_ir) and `forge test` is
+> green: **140 tests, 7 stateful invariants** (95.8% line / 98.2% function coverage;
+> InterestRateModel & MarketFactory 100%).
 
 A minimal, single-market over-collateralized lending protocol in Solidity.
 Portfolio-grade skeleton: clean separation of concerns, index-based interest
@@ -548,3 +550,55 @@ malicious or insolvent market cannot drain another.** Trade-off: no portfolio cr
 (permissionless creation, isolation, curation access control, 2-step ownership);
 `script/DeployFactory.s.sol`. `LendingPool` is unchanged (the factory just calls its
 `Config` constructor).
+
+## II.6 Increment 6 — Hardening sweep (P6/P7)
+
+**What.** Final production hardening: gas/storage optimization, deeper invariants, a
+NatSpec/property-test pass, and bringing all docs to their as-built state.
+
+**Design / changes.**
+- **Storage packing (gas).** Reorder mutable storage so `lastAccrualTime` (`uint40`) and
+  `paused` (`bool`) share a single slot, saving a cold SSTORE/SLOAD on the accrual + pause
+  paths. No behavioral change.
+- **Deeper invariants.** Add accounting-consistency invariants that the per-actor scaled
+  sums equal the stored totals (`Σ scaledSupplyOf == totalScaledSupply`, likewise borrow),
+  proving the global totals never drift from the per-user ledger across all fuzzed actions
+  (including pause and reserve withdrawals).
+- **Property test.** Fuzz the liquidation gate: a position with `HF ≥ 1` can NEVER be
+  liquidated (reverts `PositionHealthy`) and one with `HF < 1` always can — the core safety
+  property, asserted over random collateral/debt/price triples.
+- **NatSpec / docs.** Ensure every external/public surface carries `@notice`/`@param`/
+  `@return`; refresh the README repository layout and the "remaining production gaps"
+  section; tick the `next-steps.md` checklist to complete.
+
+**No new trust assumptions.** Pure hardening; no new powers or dependencies.
+
+## II.7 As-built summary (end of Phase 2)
+
+KinkPool is now a production-grade, multi-market over-collateralized lending protocol:
+
+- **Core (`LendingPool`)** — immutable per market: index-based O(1) accrual, supply/withdraw,
+  collateral, borrow/repay, partial liquidation with configurable close factor + protocol
+  fee, realized-delta interest accounting, protocol-favorable rounding, `nonReentrant` +
+  CEI, fee-on-transfer-safe balance-delta transfers.
+- **`InterestRateModel`** — the standalone kinked curve (the centerpiece), 100% covered.
+- **Oracle** — `IPriceOracle` with a testnet `MockPriceOracle` and a production, fail-closed
+  `ChainlinkPriceOracle` (staleness/heartbeat/bounds, decimal-normalized, quotient pricing).
+- **Treasury** — interest reserves (borrow asset) + liquidation-fee reserves (collateral),
+  withdrawable only by an immutable `reserveRecipient`.
+- **Safety** — optional, strictly-bounded `pauseGuardian` (pauses entry only, never exits)
+  and the oracle circuit-breaker.
+- **Multi-market** — permissionless `MarketFactory` + curated registry; isolated markets.
+
+**Bounded authorities (all immutable, all optional / `address(0)`-disableable):** `oracle`,
+`reserveRecipient`, `pauseGuardian`, and the factory's advisory `isCurated` owner. None can
+seize principal, change a live market's parameters, or block user exits.
+
+**Verification:** `forge build` clean (via_ir); `forge test` green — 140 tests across
+unit / revert / scenario / fuzz, plus 7 stateful invariants (solvency, reserve
+conservation, scaled-supply & scaled-borrow consistency, monotonic indices, collateral
+backing, no-debt⇒zero-borrow) each over 128k randomized calls with 0 unexpected reverts.
+
+**Remaining gaps (out of scope by design):** isolated markets only (no cross-margin),
+18-decimal assets only, bad debt can persist (no insurance fund), no flash loans /
+rate-model governance / upgradeability.

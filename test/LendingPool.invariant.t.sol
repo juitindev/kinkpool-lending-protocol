@@ -200,6 +200,25 @@ contract LendingPoolInvariantTest is StdInvariant, Test {
         assertLe(credited, weth.balanceOf(address(pool)));
     }
 
+    /// @notice The stored aggregate totals never drift from the per-user scaled ledger:
+    ///         the sum of every actor's scaled supply equals `totalScaledSupply`.
+    function invariant_scaledSupplyConsistency() public view {
+        uint256 sum;
+        for (uint256 i = 0; i < 3; i++) {
+            sum += pool.scaledSupplyOf(handler.actors(i));
+        }
+        assertEq(sum, pool.totalScaledSupply());
+    }
+
+    /// @notice Likewise for borrows: Σ scaledBorrowOf == totalScaledBorrow.
+    function invariant_scaledBorrowConsistency() public view {
+        uint256 sum;
+        for (uint256 i = 0; i < 3; i++) {
+            sum += pool.scaledBorrowOf(handler.actors(i));
+        }
+        assertEq(sum, pool.totalScaledBorrow());
+    }
+
     /// @notice If there is no scaled debt, the reported total borrow assets is exactly zero.
     function invariant_noDebtNoBorrowAssets() public view {
         if (pool.totalScaledBorrow() == 0) {

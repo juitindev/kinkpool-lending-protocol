@@ -28,12 +28,19 @@ fully green:
       individually-immutable markets. Creation is **permissionless** (no trust added); the
       `Ownable2Step` owner controls only an **advisory `isCurated` flag** with zero effect
       on market behavior or funds. Isolation documented (no cross-collateral). ✅ Increment 5.
-- [ ] **P6. Hardening sweep** — full NatSpec on all external/public surfaces, richer
-      events, gas/storage optimization, and a deeper invariant/fuzz suite covering every
-      new feature.
-- [ ] **P7. Docs & deploy** — `README.md` surfaces every trust assumption introduced;
-      `architecture.md` reflects the full as-built production design; deploy scripts cover
-      the Chainlink adapter and the factory path.
+- [x] **P6. Hardening sweep** — full NatSpec on all external/public surfaces, richer
+      events, gas/storage optimization (packed slot), and a deeper invariant/fuzz suite
+      (7 invariants incl. accounting consistency; liquidation-gate property test). ✅ Inc 6.
+- [x] **P7. Docs & deploy** — `README.md` surfaces every trust assumption introduced;
+      `architecture.md` reflects the full as-built production design (Parts I & II); deploy
+      scripts cover the mock, Chainlink, and factory paths. ✅ Increment 6.
+
+> **PRODUCTION-LEVEL REACHED.** All checklist items P1–P7 are complete; `forge build` is
+> clean (via_ir) and `forge test` is fully green (140 tests, 7 stateful invariants over
+> 128k calls each). Remaining gaps are the deliberately out-of-scope items documented in
+> README "Known limitations" (no cross-margin across isolated markets; 18-decimal-only
+> assets; bad debt can persist without an insurance fund; no flash loans / rate-model
+> governance / upgradeability — immutable by design).
 
 Each item below maps to one (or more) increments. Increments are small, logged here and in
 `architecture.md` before building, tested, and committed individually.
@@ -113,5 +120,8 @@ advisory `isCurated[pool]` flag (frontend signal, zero effect on markets/funds).
 isolated and immutable. **Trust:** owner toggles a label only. **Files:** `MarketFactory.sol`
 (+ OZ Ownable2Step), factory tests, `DeployFactory.s.sol`. LendingPool unchanged.
 
-### Remaining increments (planned)
-- **Increment 6 — Hardening: NatSpec, gas, events, deeper invariants, docs/deploy (P6/P7).**
+### Increment 6 — Hardening sweep (P6/P7)  ·  STATUS: DONE ✅ (140 tests, 7 invariants)
+**Delivered.** Gas: packed `lastAccrualTime`(uint40)+`paused`(bool) into one slot. Deeper
+invariants: per-actor scaled sums equal stored totals (supply & borrow). Property test:
+HF≥1 ⇒ never liquidatable, HF<1 ⇒ always liquidatable (256 fuzz runs). NatSpec, README
+repo-layout / Phase-2 summary / remaining-gaps, `.env.example` for all params. No new trust.

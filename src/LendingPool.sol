@@ -16,16 +16,21 @@ import {IPriceOracle} from "./interfaces/IPriceOracle.sol";
 /// @notice Suppliers deposit the borrow asset to earn interest; borrowers post the
 ///         collateral asset and borrow against it up to a fixed collateral factor.
 ///         Interest accrues to global indices (O(1), no per-user looping). Unhealthy
-///         positions can be liquidated at a fixed bonus.
+///         positions can be partially liquidated at a fixed bonus.
 ///
-/// @dev IMMUTABLE BY DESIGN. There is no `owner`, no `pause`, no upgrade slot, and no
-///      admin-settable risk parameter on this contract. Every parameter is fixed at
-///      construction. The only mutable trust input is the external price oracle, which is
-///      called out as the MVP trust seam (see `MockPriceOracle` / README "Trust model").
+/// @dev IMMUTABLE BY DESIGN. No upgrade slot and no settable parameters: every risk
+///      parameter is fixed at construction and can never change. The only authorities are
+///      explicitly scoped, immutable, and optional (each may be `address(0)`):
+///        • `oracle` — the price trust seam (mock on testnet, fail-closed Chainlink adapter
+///          in production); see README "Trust model".
+///        • `reserveRecipient` — may withdraw ONLY accrued reserves, nothing else.
+///        • `pauseGuardian` — may pause ONLY `supply`/`borrow`, never exits/repay/liquidate,
+///          and can never change a parameter or move funds.
+///      None of them can seize principal or alter the rules. See README + `docs/architecture.md`.
 ///
 ///      Conventions:
 ///        • Indices and factors are 1e18-scaled ("WAD").
-///        • Both assets are assumed 18-decimal in this MVP (documented simplification).
+///        • Both assets are assumed 18-decimal (rejected otherwise at construction).
 ///        • Every state-changing function: accrue → checks → effects → interactions,
 ///          `nonReentrant`, `SafeERC20`, rounding toward the protocol.
 ///        • Inbound transfers are measured by balance delta so fee-on-transfer tokens
@@ -81,8 +86,6 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
     uint256 public totalScaledSupply;
     /// @notice Sum of all borrowers' scaled principal.
     uint256 public totalScaledBorrow;
-    /// @notice Timestamp of the last interest accrual.
-    uint40 public lastAccrualTime;
     /// @notice Accrued protocol reserves, denominated in borrow-asset underlying units.
     ///         Realized (not index-scaled): the reserve cut of interest accumulates here
     ///         and is withdrawable by `reserveRecipient` up to the liquid `cash`.
@@ -90,6 +93,9 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
     /// @notice Accrued protocol reserves denominated in the COLLATERAL asset, from the
     ///         liquidation fee. Withdrawable by `reserveRecipient` up to the free collateral.
     uint256 public collateralReserves;
+    // ── packed slot: `lastAccrualTime` (uint40) + `paused` (bool) share one storage slot ──
+    /// @notice Timestamp of the last interest accrual.
+    uint40 public lastAccrualTime;
     /// @notice Whether new `supply`/`borrow` are paused by the guardian. Exits are never
     ///         affected (see `pauseGuardian`).
     bool public paused;
@@ -116,7 +122,6 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
     error PositionHealthy();
     error SelfLiquidation();
     error NotReserveRecipient();
-    error InsufficientReserves();
     error NotPauseGuardian();
     error Paused();
 

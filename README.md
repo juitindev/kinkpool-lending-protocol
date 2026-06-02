@@ -199,16 +199,25 @@ treasury. Both `closeFactor` and `liquidationFee` are immutable, fixed at deploy
 src/
 ├── InterestRateModel.sol          # the kinked curve (standalone, pure) — the highlight
 ├── LendingPool.sol                # immutable over-collateralized core + index accrual
+├── MarketFactory.sol              # permissionless deployer + curated registry of markets
 ├── interfaces/
 │   ├── IInterestRateModel.sol
 │   ├── IPriceOracle.sol
-│   └── ILendingPool.sol
-├── oracle/MockPriceOracle.sol     # owner-settable price — the MVP trust seam
-└── mocks/MockERC20.sol            # 18-decimal faucet token (USDC/WETH stand-ins)
+│   ├── ILendingPool.sol
+│   └── AggregatorV3Interface.sol  # minimal local Chainlink ABI
+├── oracle/
+│   ├── MockPriceOracle.sol        # owner-settable price — the testnet trust seam
+│   └── ChainlinkPriceOracle.sol   # production adapter: fail-closed, staleness-checked
+└── mocks/
+    ├── MockERC20.sol              # 18-decimal faucet token (USDC/WETH stand-ins)
+    └── MockChainlinkAggregator.sol
 
-test/                              # 137 tests: unit, scenario, fuzz, stateful invariants
-script/Deploy.s.sol                # Sepolia-ready deployment
-docs/                              # architecture.md (as-built) + iteration notes
+test/                              # 140 tests: unit, scenario, fuzz, 7 stateful invariants
+script/
+├── Deploy.s.sol                   # demo deploy (mock tokens + mock oracle)
+├── DeployChainlink.s.sol          # production deploy (existing assets + Chainlink oracle)
+└── DeployFactory.s.sol            # deploy the MarketFactory
+docs/                              # architecture.md (as-built, Parts I & II) + next-steps.md
 ```
 
 ---
@@ -228,11 +237,12 @@ forge install OpenZeppelin/openzeppelin-contracts@v5.1.0
 
 # 3. build & test
 forge build
-forge test            # 137 tests
-forge coverage        # InterestRateModel 100%; LendingPool ~97% lines
+forge test                 # 140 tests, incl. 7 stateful invariants (128k calls each)
+forge coverage --ir-minimum   # --ir-minimum is required (the project uses via_ir)
 ```
 
-Remappings are already declared in `foundry.toml` / `remappings.txt`.
+Remappings are declared in `foundry.toml` / `remappings.txt`. The project compiles with the
+IR pipeline (`via_ir = true`), so coverage must be run with `--ir-minimum`.
 
 ---
 
@@ -248,6 +258,15 @@ forge script script/Deploy.s.sol:Deploy \
     --broadcast --verify --etherscan-api-key $ETHERSCAN_API_KEY
 ```
 
+Three deploy scripts are provided:
+- `Deploy.s.sol` — demo market with mock tokens + mock oracle (fastest path to a live demo).
+- `DeployChainlink.s.sol` — production market over existing ERC20s priced by a Chainlink feed.
+- `DeployFactory.s.sol` — the `MarketFactory`; markets are then created permissionlessly via
+  `factory.createMarket(config)`.
+
+All risk parameters (collateral factor, liquidation bonus/fee, close factor, reserve factor,
+reserve recipient, pause guardian) are environment-overridable — see `.env.example`.
+
 The script deploys both mock tokens, the oracle, the rate model, and the wired
 `LendingPool`, printing every address. Verified source on Etherscan is part of the point:
 with no admin keys, the verified bytecode *is* the trust guarantee.
@@ -258,7 +277,9 @@ A suggested demo loop: supply USDC → post WETH → borrow → lower the oracle
 
 ## Security posture
 
-- **Immutable core:** no `owner`, no `pause`, no proxy, no settable parameters on the pool.
+- **Immutable core:** no upgrade proxy and no settable parameters on the pool; the only
+  authorities are the optional, immutable, strictly-bounded `reserveRecipient` and
+  `pauseGuardian` (each `address(0)`-disableable).
 - **Reentrancy:** `nonReentrant` on every external state-changing function, plus strict
   checks-effects-interactions ordering.
 - **Safe transfers:** `SafeERC20` throughout; inbound amounts measured by balance delta to
@@ -269,27 +290,42 @@ A suggested demo loop: supply USDC → post WETH → borrow → lower the oracle
   withdrawable only by the fixed, immutable `reserveRecipient` (treasury), capped at the
   reserve balance and liquid cash. Interest is credited to suppliers/reserves from the
   *realized* debt-value delta, so the conservation identities hold exactly under fuzzing.
-- **Coverage:** 137 tests including stateful invariants (solvency / no money printed,
-  reserve conservation, monotonic indices, collateral fully backed) run over 128k
-  randomized calls per invariant, holding exactly with no rounding tolerance.
+- **Coverage:** 140 tests (95.8% lines / 98.2% functions; InterestRateModel & MarketFactory
+  100%) including 7 stateful invariants — solvency / no money printed, reserve conservation,
+  scaled-supply & scaled-borrow consistency, monotonic indices, collateral backing — run
+  over 128k randomized calls per invariant, holding exactly with no rounding tolerance.
 
 ---
 
-## Known limitations & future work (intentionally out of MVP scope)
+## What Phase 2 added
 
-These are deliberately **not** built, to keep the MVP immutable and auditable. They are
-recorded here rather than implemented:
+The MVP shipped a single immutable market with a mock oracle. Production expansion (see
+`docs/next-steps.md` and `docs/architecture.md` Part II) added, each as a logged increment:
 
-- **Single market only** — one borrow asset, one collateral asset. No multi-asset baskets.
-- **Mock oracle** — replace with a Chainlink feed adapter for production (drop-in via
-  `IPriceOracle`).
-- **18-decimal assets assumed** — health-factor math skips decimal normalization; a
-  production build would normalize by each token's decimals.
-- **Bad debt can persist** — if a position's collateral is fully seized while debt remains
-  (a severe, fast price crash), the residual debt stays on the books. There is no
-  socialized-loss or insurance-fund mechanism in the MVP.
-- **No reserve withdrawal** — reserves accumulate but cannot be swept (no treasury).
-- **No flash loans, no governance, no upgradeability** — explicitly excluded.
+- **Reserves & treasury** — interest reserves are a real liability, withdrawable by an
+  immutable `reserveRecipient`. (Interest is credited from the *realized* debt-value delta,
+  so the solvency/conservation invariants hold exactly under fuzzing.)
+- **Chainlink oracle adapter** — fail-closed `ChainlinkPriceOracle` (staleness/heartbeat,
+  positive-answer, bounds), drop-in behind `IPriceOracle`.
+- **Configurable partial liquidations** — immutable `closeFactor` + protocol
+  `liquidationFee` to a collateral reserve; underwater positions bypass the cap.
+- **Bounded pause guardian** — optional, immutable; pauses `supply`/`borrow` only, never
+  exits.
+- **Multi-market** — permissionless `MarketFactory` + curated registry; isolated markets.
+
+## Known limitations & future work (out of scope by design)
+
+Recorded here rather than implemented, to keep each market immutable and auditable:
+
+- **Isolated markets only** — one borrow asset + one collateral asset per market; no
+  cross-collateral / portfolio cross-margin across markets (the isolation trade-off).
+- **18-decimal assets assumed** — the pool rejects non-18-decimal tokens at construction;
+  health-factor math skips decimal normalization. A production build would normalize per
+  token decimals (the Chainlink adapter already normalizes feed decimals).
+- **Bad debt can persist** — if collateral is fully seized while debt remains (a severe,
+  fast crash), the residual debt stays on the books. No socialized-loss / insurance fund.
+- **No flash loans, no rate-model governance, no upgradeability** — explicitly excluded;
+  the per-market contract is immutable by design.
 
 ---
 

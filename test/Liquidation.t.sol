@@ -144,6 +144,34 @@ contract LiquidationTest is BaseTest {
         assertEq(weth.balanceOf(liquidator) - liqBefore, collBefore - p.collateralOf(borrower));
     }
 
+    /// @notice Core safety property (fuzzed): a position with HF ≥ 1 can NEVER be
+    ///         liquidated, and one with HF < 1 always can. The liquidation gate matches the
+    ///         health factor exactly, for any price.
+    function testFuzz_liquidationGateMatchesHealthFactor(uint256 price) public {
+        price = bound(price, 500e18, 5_000e18);
+
+        _supply(supplier, 100_000e18);
+        _depositCollateral(borrower, 1e18); // $2000 at the initial price
+        _borrow(borrower, 1_000e18); // HF = 1.5 at $2000
+
+        oracle.setPrice(price);
+        uint256 hf = pool.healthFactor(borrower);
+
+        vm.startPrank(liquidator);
+        usdc.approve(address(pool), type(uint256).max);
+        if (hf >= WAD) {
+            // Healthy → liquidation must be rejected.
+            vm.expectRevert(LendingPool.PositionHealthy.selector);
+            pool.liquidate(borrower, 100e18);
+        } else {
+            // Unhealthy → liquidation must succeed and reduce the debt.
+            uint256 debtBefore = pool.borrowBalance(borrower);
+            pool.liquidate(borrower, 100e18);
+            assertLt(pool.borrowBalance(borrower), debtBefore);
+        }
+        vm.stopPrank();
+    }
+
     /* helpers for an alternate pool instance */
     function _supplyTo(LendingPool p, address who, uint256 amt) internal {
         vm.startPrank(who);
