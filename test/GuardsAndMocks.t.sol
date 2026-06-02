@@ -21,7 +21,7 @@ contract GuardsAndMocksTest is Test {
         usdc = new MockERC20("Mock USDC", "USDC", 18);
         weth = new MockERC20("Mock WETH", "WETH", 18);
         oracle = new MockPriceOracle(2_000e18);
-        irm = new InterestRateModel(0, 0.04e18, 0.75e18, 0.80e18);
+        irm = new InterestRateModel(0, 0.04e18, 0.75e18, 0.8e18);
     }
 
     function _deploy(
@@ -78,7 +78,9 @@ contract GuardsAndMocksTest is Test {
 
     function test_ctor_revertsLiquidationBonusBelowOne() public {
         vm.expectRevert(LendingPool.InvalidLiquidationBonus.selector);
-        _deploy(address(usdc), address(weth), address(irm), address(oracle), 0.75e18, WAD - 1, 0.1e18);
+        _deploy(
+            address(usdc), address(weth), address(irm), address(oracle), 0.75e18, WAD - 1, 0.1e18
+        );
     }
 
     function test_ctor_revertsReserveFactorTooHigh() public {
@@ -89,7 +91,9 @@ contract GuardsAndMocksTest is Test {
     function test_ctor_revertsNonStandardDecimals() public {
         MockERC20 sixDec = new MockERC20("Six", "SIX", 6);
         vm.expectRevert(LendingPool.NonStandardDecimals.selector);
-        _deploy(address(sixDec), address(weth), address(irm), address(oracle), 0.75e18, 1.08e18, 0.1e18);
+        _deploy(
+            address(sixDec), address(weth), address(irm), address(oracle), 0.75e18, 1.08e18, 0.1e18
+        );
     }
 
     /* ──────────────────────────── MockPriceOracle ─────────────────────────── */

@@ -19,12 +19,7 @@ contract Handler is Test {
 
     address[] public actors;
 
-    constructor(
-        LendingPool pool_,
-        MockERC20 usdc_,
-        MockERC20 weth_,
-        MockPriceOracle oracle_
-    ) {
+    constructor(LendingPool pool_, MockERC20 usdc_, MockERC20 weth_, MockPriceOracle oracle_) {
         pool = pool_;
         usdc = usdc_;
         weth = weth_;
@@ -121,15 +116,9 @@ contract LendingPoolInvariantTest is StdInvariant, Test {
         usdc = new MockERC20("Mock USDC", "USDC", 18);
         weth = new MockERC20("Mock WETH", "WETH", 18);
         oracle = new MockPriceOracle(2_000e18);
-        irm = new InterestRateModel(0, 0.04e18, 0.75e18, 0.80e18);
+        irm = new InterestRateModel(0, 0.04e18, 0.75e18, 0.8e18);
         pool = new LendingPool(
-            IERC20(address(usdc)),
-            IERC20(address(weth)),
-            irm,
-            oracle,
-            0.75e18,
-            1.08e18,
-            0.10e18
+            IERC20(address(usdc)), IERC20(address(weth)), irm, oracle, 0.75e18, 1.08e18, 0.1e18
         );
 
         // The handler owns the oracle so it can move the price during fuzzing.

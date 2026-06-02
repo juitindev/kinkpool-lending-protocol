@@ -336,7 +336,8 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
 
         // Collateral to seize = repay value · bonus / price, rounded DOWN (protocol-favorable
         // toward the borrower's remaining estate; liquidator gets no more than entitled).
-        uint256 seize = toRepay.mulDiv(liquidationBonus, WAD).mulDiv(WAD, price, Math.Rounding.Floor);
+        uint256 seize =
+            toRepay.mulDiv(liquidationBonus, WAD).mulDiv(WAD, price, Math.Rounding.Floor);
 
         uint256 borrowerCollateral = collateralOf[borrower];
         if (seize > borrowerCollateral) {

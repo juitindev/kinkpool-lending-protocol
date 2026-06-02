@@ -1,4 +1,10 @@
-# Lending Pool MVP — Architecture
+# KinkPool MVP — Architecture (as built)
+
+> **Status: AS-BUILT.** This document started as the v1 specification and has been folded
+> forward to match the shipped implementation. Where the build refined the v1 design, the
+> change is described inline and recorded in `docs/architecture-iter-01.md`. The protocol
+> builds with `forge build`, and 75 tests pass with `forge test` (InterestRateModel 100%
+> coverage; LendingPool ~97% lines).
 
 A minimal, single-market over-collateralized lending protocol in Solidity.
 Portfolio-grade skeleton: clean separation of concerns, index-based interest
@@ -114,6 +120,13 @@ else:
 supplyRate = borrowRate * U / 1e18 * (1 - reserveFactor)
 ```
 
+> **As-built:** the model is pure with respect to the curve and holds no pool state. The
+> `reserveFactor` lives on the pool and is passed in as an argument to
+> `supplyRatePerSecond(cash, borrows, reserveFactor)` (Compound-style), so the rate model
+> is trivially unit-testable in isolation. The constructor accepts per-year (APR) values
+> for readability and stores per-second immutables (`APR / SECONDS_PER_YEAR`). It rejects a
+> kink of 0 or ≥ 100% and inverted slopes (`slope2 < slope1`).
+
 Parameters (immutable, constructor-set), example values:
 
 | param        | example   | meaning                                        |
@@ -142,12 +155,24 @@ guarded by `nonReentrant`, with token transfers via `SafeERC20`.
 ```
 dt = block.timestamp - lastAccrualTime
 if dt == 0: return
-rate = rateModel.borrowRate(utilization())
-interestFactor = rate * dt                         // per-second rate * seconds
-borrowIndex += borrowIndex * interestFactor / 1e18
-supplyIndex += supplyIndex * interestFactor * U * (1 - reserveFactor) / 1e36
+borrows  = totalScaledBorrow * borrowIndex / 1e18
+rate     = rateModel.borrowRatePerSecond(cash, borrows)
+factor   = rate * dt                               // per-second rate * seconds (WAD growth)
+interest = borrows * factor / 1e18
+borrowIndex += borrowIndex * factor / 1e18
+if totalScaledSupply > 0:
+    supplyInterest = interest * (1e18 - reserveFactor) / 1e18
+    supplyIndex   += supplyInterest * 1e18 / totalScaledSupply
 lastAccrualTime = block.timestamp
 ```
+
+> **As-built (changed from v1):** the v1 supply-index update
+> `supplyIndex += supplyIndex * interestFactor * U * (1 - reserveFactor) / 1e36` was
+> replaced with the exact Aave-style liquidity-index update above. It guarantees
+> `Δ(total supply value) == (1 − reserveFactor) · interest paid by borrowers`, with the
+> `reserveFactor` slice left in the contract as un-withdrawable reserves — no utilization
+> term needed. View getters mirror this logic (`_previewIndices`) so balances read
+> up-to-date without a state-changing call. `cash = borrowAsset.balanceOf(pool)`.
 
 ### supply(amount) / withdraw(amount)
 - supply: pull tokens, `scaledSupplyOf[u] += amount * 1e18 / supplyIndex`.
@@ -180,6 +205,15 @@ transfer collateral -> liquidator
 MVP simplification: close factor = 100% (whole position liquidatable at once),
 single collateral asset, no liquidation queue.
 
+> **As-built:** seized collateral is rounded **down** (protocol-favorable). If the
+> borrower's collateral cannot cover `repay · bonus` (a severe price crash), the seize is
+> capped at the available collateral and the repayment is scaled down to match, so the
+> liquidator never overpays for what they receive. Any debt left after collateral is
+> exhausted persists as **bad debt** — there is no insurance fund in the MVP; this is
+> documented as a known limitation in the README. Inbound token amounts (here and in
+> `supply`/`repay`/`depositCollateral`) are measured by **balance delta**, so
+> fee-on-transfer tokens cannot desync accounting.
+
 ---
 
 ## 6. Pricing & the trust seam — `IPriceOracle` / `MockPriceOracle`
@@ -197,6 +231,12 @@ purpose. Swapping it for a Chainlink price feed is the documented "production
 path" and a natural follow-up talking point. The interface is kept minimal
 (`getPrice() -> uint256`) precisely so the mock and a Chainlink adapter are
 drop-in interchangeable.
+
+> **As-built — decimals:** both assets are assumed 18-decimal, and `getPrice()` returns
+> collateral price in borrow-asset units, 1e18-scaled (e.g. WETH at $2000, USDC at $1 ⇒
+> `2000e18`). The pool constructor **reverts** if either token's `decimals() != 18`, so the
+> documented simplification can never be silently violated on deployment. A production
+> build would normalize by each token's decimals; noted as future work.
 
 ---
 
@@ -237,6 +277,21 @@ Coverage target: every flow + every revert path + invariant tests.
 - `sum(supplyBalances) <= cash + totalBorrows` (no money printed).
 - `totalScaledBorrow * borrowIndex` is conserved across accrual.
 - A healthy position can never be liquidated; an unhealthy one always can.
+
+> **As-built — 75 tests, all green:**
+> - `InterestRateModel.t.sol` (19): curve at U=0 / below / at / above kink, continuity at
+>   the kink, monotonicity, `supplyRate ≤ borrowRate`, reserve-factor effect, constructor
+>   guards, plus fuzz (monotonic, supply≤borrow).
+> - `LendingPool.t.sol` (32): supply/withdraw/withdrawMax, collateral, borrow/repay,
+>   borrow exactly at CF and one-wei-over revert, single-accrual interest growth, two
+>   suppliers split interest 1:3, full/partial liquidation with bonus, seize-cap / bad-debt,
+>   view-side accrual preview, and every revert path.
+> - `GuardsAndMocks.t.sol` (19): all pool constructor guards, the oracle, the mock token.
+> - `FeeOnTransfer.t.sol` (1): balance-delta accounting credits net-of-fee amounts.
+> - `LendingPool.invariant.t.sol` (4): stateful handler over 3 actors — solvency (no money
+>   printed), monotonic non-decreasing indices, collateral fully backed, no-debt ⇒
+>   zero borrow assets. ~128k calls per invariant, 0 unexpected reverts.
+> Coverage: `InterestRateModel` 100% (lines/branches/funcs); `LendingPool` ~97% lines.
 
 ---
 

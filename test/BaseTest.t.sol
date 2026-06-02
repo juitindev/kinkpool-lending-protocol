@@ -16,12 +16,12 @@ abstract contract BaseTest is Test {
     uint256 internal constant BASE = 0;
     uint256 internal constant SLOPE1 = 0.04e18;
     uint256 internal constant SLOPE2 = 0.75e18;
-    uint256 internal constant KINK = 0.80e18;
+    uint256 internal constant KINK = 0.8e18;
 
     // Pool risk params.
     uint256 internal constant CF = 0.75e18; // 75% LTV
     uint256 internal constant LIQ_BONUS = 1.08e18; // +8%
-    uint256 internal constant RESERVE = 0.10e18; // 10%
+    uint256 internal constant RESERVE = 0.1e18; // 10%
 
     // Initial WETH price: $2000 per WETH, USDC = $1 → 2000e18.
     uint256 internal constant INIT_PRICE = 2000e18;
@@ -44,13 +44,7 @@ abstract contract BaseTest is Test {
         oracle = new MockPriceOracle(INIT_PRICE);
         irm = new InterestRateModel(BASE, SLOPE1, SLOPE2, KINK);
         pool = new LendingPool(
-            IERC20(address(usdc)),
-            IERC20(address(weth)),
-            irm,
-            oracle,
-            CF,
-            LIQ_BONUS,
-            RESERVE
+            IERC20(address(usdc)), IERC20(address(weth)), irm, oracle, CF, LIQ_BONUS, RESERVE
         );
 
         // Fund actors generously.

@@ -45,15 +45,9 @@ contract FeeOnTransferTest is Test {
         fUsdc = new FeeOnTransferToken();
         weth = new MockERC20("Mock WETH", "WETH", 18);
         oracle = new MockPriceOracle(2_000e18);
-        irm = new InterestRateModel(0, 0.04e18, 0.75e18, 0.80e18);
+        irm = new InterestRateModel(0, 0.04e18, 0.75e18, 0.8e18);
         pool = new LendingPool(
-            IERC20(address(fUsdc)),
-            IERC20(address(weth)),
-            irm,
-            oracle,
-            0.75e18,
-            1.08e18,
-            0.10e18
+            IERC20(address(fUsdc)), IERC20(address(weth)), irm, oracle, 0.75e18, 1.08e18, 0.1e18
         );
         fUsdc.mint(supplier, 1_000_000e18);
     }

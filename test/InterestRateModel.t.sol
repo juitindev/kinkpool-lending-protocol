@@ -15,7 +15,7 @@ contract InterestRateModelTest is Test {
     uint256 internal constant BASE = 0;
     uint256 internal constant SLOPE1 = 0.04e18;
     uint256 internal constant SLOPE2 = 0.75e18;
-    uint256 internal constant KINK = 0.80e18;
+    uint256 internal constant KINK = 0.8e18;
 
     function setUp() public {
         irm = new InterestRateModel(BASE, SLOPE1, SLOPE2, KINK);

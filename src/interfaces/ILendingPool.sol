@@ -13,7 +13,9 @@ interface ILendingPool {
     event DepositCollateral(address indexed user, uint256 amount);
     event WithdrawCollateral(address indexed user, uint256 amount);
     event Borrow(address indexed user, uint256 amount, uint256 scaledAmount);
-    event Repay(address indexed payer, address indexed borrower, uint256 amount, uint256 scaledAmount);
+    event Repay(
+        address indexed payer, address indexed borrower, uint256 amount, uint256 scaledAmount
+    );
     event Liquidate(
         address indexed liquidator,
         address indexed borrower,
