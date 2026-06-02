@@ -14,14 +14,15 @@ fully green:
 - [x] **P1. Reserves & treasury** — interest reserve slice is tracked as a real protocol
       liability and is withdrawable by a fixed, immutable `reserveRecipient` (treasury).
       No longer stranded cash. Documented trust beneficiary. ✅ Increment 1.
-- [ ] **P2. Real oracle adapter** — `ChainlinkPriceOracle` implementing `IPriceOracle`,
+- [x] **P2. Real oracle adapter** — `ChainlinkPriceOracle` implementing `IPriceOracle`,
       with decimal normalization, staleness/heartbeat checks, positive-price and bounds
-      validation; fail-closed on bad data. Mock aggregator for tests.
+      validation; fail-closed on bad data. Mock aggregator for tests. ✅ Increment 2.
 - [ ] **P3. Configurable partial liquidations** — immutable `closeFactor` caps how much of
       a position one liquidation may repay; a protocol liquidation fee is routed to
       reserves; full-close path for dust/bad-debt positions.
-- [ ] **P4. Oracle circuit-breaker integration** — risk-sensitive actions (borrow,
-      withdraw collateral, liquidate) fail closed when the oracle is stale/invalid;
+- [~] **P4. Oracle circuit-breaker integration** — risk-sensitive actions (borrow,
+      withdraw collateral, liquidate) fail closed when the oracle is stale/invalid
+      ✅ (delivered by the fail-closed Chainlink adapter in Increment 2); REMAINING: the
       optional, opt-in, strictly-bounded pause guardian (set immutably, may be address(0)).
 - [ ] **P5. Multi-market** — a permissioned `MarketFactory` + on-chain registry deploys
       isolated, individually-immutable markets. The factory owner can only CREATE markets,
@@ -74,8 +75,19 @@ from the **realized borrow-value delta** (recompute debt value after bumping the
 `withdrawReserves` action to the invariant handler so the buffer is actively drained during
 fuzzing.
 
+### Increment 2 — Chainlink oracle adapter (P2)  ·  STATUS: DONE ✅ (+22 tests, 109 total)
+**Decision.** Build `ChainlinkPriceOracle` implementing the existing `IPriceOracle` as a
+drop-in for the mock. Quotient pricing (`collateral/USD ÷ borrow/USD`, borrow feed optional
+⇒ USD-pegged), decimal normalization to 1e18, and fail-closed hardening: positive-answer,
+complete-round, and per-feed `heartbeat` staleness checks, plus an optional immutable
+`[minPrice,maxPrice]` band. Adapter is immutable (no owner). On bad data it reverts, so the
+pool's price-reading actions (`borrow`/`withdrawCollateral`/`liquidate`/`healthFactor`)
+halt while `supply`/`repay` keep working — this also advances P4's circuit-breaker.
+**New dependency/trust:** Chainlink feed liveness + correctness + heartbeat tuning
+(documented). **Files:** `AggregatorV3Interface`, `ChainlinkPriceOracle`,
+`MockChainlinkAggregator`, tests. `LendingPool` untouched.
+
 ### Remaining increments (planned)
-- **Increment 2 — Chainlink oracle adapter (P2).**
 - **Increment 3 — Configurable partial liquidations + liquidation fee (P3).**
 - **Increment 4 — Oracle circuit-breaker + bounded pause guardian (P4).**
 - **Increment 5 — Multi-market factory + registry (P5).**

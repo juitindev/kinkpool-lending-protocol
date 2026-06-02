@@ -393,3 +393,48 @@ mirror (`_previewIndices`) use the identical computation. Result: the conservati
 identities `cash + borrows ≥ supply` and `cash + borrows ≥ supply + reserves` now hold
 EXACTLY (no tolerance) across 128k randomized fuzz calls, including active reserve
 withdrawals.
+
+## II.2 Increment 2 — Chainlink price-oracle adapter
+
+**What.** A production `ChainlinkPriceOracle` implementing the existing `IPriceOracle`
+(`getPrice() → uint256`, collateral price in borrow-asset units, 1e18-scaled), so it is a
+drop-in replacement for `MockPriceOracle` with no change to `LendingPool`.
+
+**Why production needs it.** The mock oracle is owner-settable — the MVP's single trust
+seam. Production must price collateral from a decentralized feed and must fail safe when
+that feed is unreliable.
+
+**Design.**
+- **Quotient pricing for generality.** Price = `collateral/USD ÷ borrow/USD`, each from a
+  Chainlink `AggregatorV3Interface` feed, normalized to 1e18. The borrow feed is OPTIONAL:
+  `address(0)` ⇒ the borrow asset is treated as USD-pegged (`1e18`), the common case for a
+  USD stablecoin borrow asset (documented assumption). This lets one adapter price e.g.
+  WETH collateral against a USDC borrow asset using the ETH/USD feed alone.
+- **Decimal normalization.** Each feed's `decimals()` is read once (immutable) and the raw
+  answer is scaled to 1e18 before the division, which is done at 1e18 precision.
+- **Hardening / fail-closed.** Every read of `latestRoundData` is validated:
+  `answer > 0` (else `InvalidPrice`), `updatedAt != 0` (complete round), and
+  `block.timestamp − updatedAt ≤ heartbeat` (else `StalePrice`), with a per-feed immutable
+  `heartbeat`. An optional immutable `[minPrice, maxPrice]` sanity band on the final 1e18
+  price rejects obviously-corrupt values (`PriceOutOfBounds`). On ANY failure the adapter
+  REVERTS — so `borrow`, `withdrawCollateral`, `liquidate`, and `healthFactor` (all of
+  which read the price) fail closed, while `supply`/`repay` (price-independent) keep
+  working. This is the oracle circuit-breaker (advances P4 as well).
+- **Immutability.** The adapter has no owner and no setters; feed addresses, heartbeats,
+  and bounds are all constructor-immutable. Trust shifts entirely to Chainlink.
+- **Interfaces & mocks.** A minimal local `AggregatorV3Interface` (in `src/interfaces/`)
+  avoids adding a Chainlink package dependency; a `MockChainlinkAggregator` (settable
+  answer / updatedAt / decimals / roundId) drives the tests, including stale, zero, and
+  out-of-bounds paths.
+
+**New external dependency & trust assumption (documented).** KinkPool now optionally
+depends on Chainlink price feeds. The trust assumption is explicit: the configured feeds
+are live, correct, and updated within their `heartbeat`; if a feed stalls or returns
+non-positive/out-of-bounds data, the market's risk-taking actions halt (fail-closed) until
+the feed recovers — a deliberate safety/liveness trade-off. Heartbeats must be tuned per
+feed; a too-long heartbeat weakens staleness protection, a too-short one risks false halts.
+
+**Scope of change.** New files only: `src/interfaces/AggregatorV3Interface.sol`,
+`src/oracle/ChainlinkPriceOracle.sol`, `src/mocks/MockChainlinkAggregator.sol`, and tests.
+`LendingPool` is untouched (consumes `IPriceOracle` already). Deploy script gains an
+optional Chainlink wiring path.

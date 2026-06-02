@@ -118,10 +118,18 @@ purpose rather than buried:
 - Unlike the immutable pool, the mock oracle has an owner who can move the price. On a
   testnet that is exactly what you want — it lets you demonstrate borrowing, health
   factors, and liquidations on demand.
-- **Production path:** replace `MockPriceOracle` with a Chainlink price-feed adapter that
+- **Production path (built):** [`ChainlinkPriceOracle`](src/oracle/ChainlinkPriceOracle.sol)
   implements the same minimal [`IPriceOracle.getPrice()`](src/interfaces/IPriceOracle.sol)
-  interface. The interface is intentionally tiny precisely so the mock and a Chainlink
-  adapter are drop-in interchangeable — no change to the pool is required.
+  interface, so it is a drop-in replacement — no change to the pool. It prices collateral
+  as `collateral/USD ÷ borrow/USD` from Chainlink feeds (the borrow feed is optional; if
+  omitted the borrow asset is treated as USD-pegged), normalizes feed decimals to 1e18, and
+  is **fail-closed**: it reverts on a non-positive answer, an incomplete round, a feed
+  stale beyond its configured `heartbeat`, or a price outside an optional `[min, max]` band.
+  The adapter is itself immutable (no owner). **New trust assumption:** the configured
+  Chainlink feeds are live, correct, and refreshed within their heartbeat. When a feed is
+  unhealthy, the pool's price-reading actions (`borrow`, `withdrawCollateral`, `liquidate`,
+  `healthFactor`) halt while `supply` and `repay` keep working — a deliberate circuit-breaker
+  trade-off favoring safety over availability. Deploy via `script/DeployChainlink.s.sol`.
 
 A real deployment is only as trustworthy as its oracle; KinkPool makes that dependency
 explicit instead of pretending it away.
