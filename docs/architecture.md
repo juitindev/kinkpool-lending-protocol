@@ -315,3 +315,67 @@ Coverage target: every flow + every revert path + invariant tests.
 4. `MockPriceOracle` + liquidate. *(full loop)*
 5. Invariant tests, then `Deploy.s.sol` to Sepolia + Etherscan verify.
 6. README with the rate-curve narrative + the immutability design statement.
+
+---
+---
+
+# PART II — Production Expansion (Phase 2)
+
+Phase 1 above is the as-built MVP. Part II is the **append-only** design log for taking
+KinkPool to production grade. Each increment is written here BEFORE it is built (per
+`CLAUDE.md` Phase 2 logging rule) and mirrored in `docs/next-steps.md`. The MVP design
+above is preserved verbatim as history.
+
+## II.0 Production trust model (the honest version)
+
+The MVP's thesis — *the core market is immutable: no admin, no pause, no proxy* — is
+**kept** in Phase 2. Production features are added without dissolving it:
+
+- **Each `LendingPool` market stays 100% immutable.** No upgrade slot, no parameter setter,
+  no privileged address that can change the rules, seize principal, or halt a live market.
+  What is audited is what runs, forever.
+- New production capabilities introduce **explicitly-scoped, documented** trust seams, each
+  set immutably at deploy and each strictly bounded:
+  - `reserveRecipient` (II.1): a fixed beneficiary that may withdraw ONLY accrued reserves.
+  - `ChainlinkPriceOracle` (II.2): trust shifts from a mock owner to a Chainlink feed plus a
+    configured heartbeat; the adapter's feed address is fixed at deploy.
+  - `closeFactor` / liquidation fee (II.3): fixed liquidation parameters, no setter.
+  - optional `pauseGuardian` (II.4): opt-in, may be `address(0)`; if set, can ONLY pause
+    new risk-taking (borrow / withdraw), never seize funds or change parameters.
+  - `MarketFactory` owner (II.5): a permissioned deployer that may only CREATE new isolated
+    markets; it has zero power over markets once they exist.
+- **Markets are isolated.** No cross-collateral between markets; a bad market cannot drain
+  another. Trade-off: no portfolio cross-margin (documented).
+
+Every one of these is surfaced in `README.md` under "Trust model".
+
+## II.1 Increment 1 — Reserves & treasury
+
+**What.** Track the interest reserve slice as a real protocol liability `totalReserves`
+(borrow-asset underlying units) instead of leaving it as stranded cash, and let a fixed
+`reserveRecipient` withdraw it.
+
+**Why production needs it.** Protocol revenue must be collectable to fund audits,
+insurance, and operations; permanently stranded reserves are dead capital.
+
+**Design.**
+- `LendingPool` constructor gains `address reserveRecipient` (immutable; may be
+  `address(0)` ⇒ reserves stay stranded, exactly the MVP behavior).
+- `accrueInterest` now splits interest exactly: `supplyInterest = interest·(1−rf)` (floor)
+  to suppliers, and the remainder `interest − supplyInterest` to `totalReserves`. Assigning
+  the rounding remainder to reserves is protocol-favorable.
+- `withdrawReserves(uint256 amount)`: `onlyReserveRecipient`, `nonReentrant`, accrues first,
+  requires `amount ≤ totalReserves` and `amount ≤ cash`, decrements `totalReserves`, and
+  `SafeERC20`-transfers out. `type(uint256).max` withdraws the maximum currently liquid.
+- View `accruedReserves()` previews reserves after accrual (mirrors `_previewIndices`).
+- Events: `ReservesWithdrawn(recipient, amount)`; `AccrueInterest` extended with the
+  reserve delta.
+
+**New conservation invariant.** `cash + totalBorrowAssets == totalSupplyAssets +
+totalReserves` (modulo rounding). Supplier solvency `cash + borrows ≥ supply` still holds
+because `totalReserves ≥ 0`. Reserves are only ever withdrawable up to liquid `cash`, so a
+withdrawal can never break supplier redemption beyond what cash already constrains.
+
+**New trust assumption (documented).** `reserveRecipient` can pull accrued reserves and
+nothing else; it is immutable and cannot change params, pause, or reach principal. A
+`address(0)` recipient means no treasury (stranded reserves).
