@@ -1,0 +1,18 @@
+# Foundry
+out/
+cache/
+broadcast/
+
+# Local toolchain (vendored Foundry binaries, kept inside the project boundary)
+.tools/
+
+# Foundry dependencies (restored via `forge install`; see README "Build & test")
+lib/
+
+# Env / secrets
+.env
+.env.local
+
+# OS
+.DS_Store
+Thumbs.db
