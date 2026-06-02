@@ -1,7 +1,8 @@
 # KinkPool
 
-A single-market, over-collateralized lending protocol in Solidity, built with Foundry. Its
-centerpiece is a **standalone kinked interest-rate model**, and its defining design choice
+An over-collateralized lending protocol in Solidity, built with Foundry — isolated markets
+(one borrow asset + one collateral asset each), deployable permissionlessly via a factory.
+Its centerpiece is a **standalone kinked interest-rate model**, and its defining design choice
 is that the core pool is **immutable: no upgrade proxy and no settable parameters** — once
 deployed, the rules cannot change. The only authorities are explicitly scoped, immutable,
 and optional (a reserve treasury and an opt-in pause guardian that can halt new
@@ -111,6 +112,13 @@ deploy, each is strictly bounded, and each can be set to `address(0)` to opt out
   you from exiting or repaying; it also cannot change any parameter or move any funds. This
   is the deliberate bound that lets an otherwise-immutable market respond to an emergency
   without becoming custodial. Set it to `address(0)` for a permanently unpausable market.
+- **Market factory (`MarketFactory`).** Multi-market support via a registry that deploys
+  isolated, individually-immutable markets. Market creation is **permissionless** — anyone
+  can deploy a market with any config, and a bad market can never affect another (no
+  cross-collateral; the trade-off is no portfolio cross-margin). The factory's
+  `Ownable2Step` owner controls **only an advisory `isCurated` flag** — a frontend
+  endorsement signal with zero effect on any market's behavior or funds. The owner cannot
+  gate creation, alter, pause, or touch any market.
 
 ---
 
@@ -198,7 +206,7 @@ src/
 ├── oracle/MockPriceOracle.sol     # owner-settable price — the MVP trust seam
 └── mocks/MockERC20.sol            # 18-decimal faucet token (USDC/WETH stand-ins)
 
-test/                              # 127 tests: unit, scenario, fuzz, stateful invariants
+test/                              # 137 tests: unit, scenario, fuzz, stateful invariants
 script/Deploy.s.sol                # Sepolia-ready deployment
 docs/                              # architecture.md (as-built) + iteration notes
 ```
@@ -220,7 +228,7 @@ forge install OpenZeppelin/openzeppelin-contracts@v5.1.0
 
 # 3. build & test
 forge build
-forge test            # 127 tests
+forge test            # 137 tests
 forge coverage        # InterestRateModel 100%; LendingPool ~97% lines
 ```
 
@@ -261,7 +269,7 @@ A suggested demo loop: supply USDC → post WETH → borrow → lower the oracle
   withdrawable only by the fixed, immutable `reserveRecipient` (treasury), capped at the
   reserve balance and liquid cash. Interest is credited to suppliers/reserves from the
   *realized* debt-value delta, so the conservation identities hold exactly under fuzzing.
-- **Coverage:** 127 tests including stateful invariants (solvency / no money printed,
+- **Coverage:** 137 tests including stateful invariants (solvency / no money printed,
   reserve conservation, monotonic indices, collateral fully backed) run over 128k
   randomized calls per invariant, holding exactly with no rounding tolerance.
 

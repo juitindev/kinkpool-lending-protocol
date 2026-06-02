@@ -515,3 +515,36 @@ immutability simply sets `pauseGuardian = address(0)`.
 `pause`/`unpause`, a `whenNotPaused` guard on `supply`/`borrow`; `ILendingPool` events;
 all `Config` call sites; pause tests; the invariant handler gains pause/unpause plus an
 "exits always work while paused" check.
+
+## II.5 Increment 5 — Multi-market via a permissionless factory + curated registry
+
+**What.** A `MarketFactory` that deploys isolated `LendingPool` markets and tracks them in
+an on-chain registry. Each market is fully independent and immutable (its own assets,
+oracle, rate model, risk params, guardian, treasury).
+
+**Design decision — refined from the planned note (permissionless, not owner-gated).** The
+original plan was an owner-gated `createMarket`. On reflection that adds trust the protocol
+does not genuinely require: isolated immutable markets (à la Morpho Blue) are safe to create
+permissionlessly because users choose which market to use, and a bad market cannot touch any
+other. So:
+- **`createMarket(Config)` is PERMISSIONLESS** — anyone can deploy a market; it is recorded
+  in `allMarkets` / `isMarket` and a `MarketCreated` event is emitted. No trust added.
+- **Curation is advisory only.** An `Ownable2Step` owner can flip an `isCurated[pool]` flag
+  (`setCurated`) that is *purely a frontend/endorsement signal*. It has ZERO effect on any
+  market's behavior, parameters, or funds. This demonstrates a real access-control layer
+  exactly where it is harmless, and nowhere it could harm users.
+
+**Why production needs it.** A protocol is more than one market; production needs a
+canonical way to deploy and enumerate markets, and a way for a frontend to distinguish
+protocol-endorsed markets from arbitrary ones — without giving anyone power over the
+markets themselves.
+
+**New trust assumption (tightly bounded).** The factory owner controls ONLY the advisory
+`isCurated` label. It cannot create-gate, alter, pause, or touch any market or funds.
+Market isolation is the key safety property: **no cross-collateral between markets; a
+malicious or insolvent market cannot drain another.** Trade-off: no portfolio cross-margin.
+
+**Scope of change.** New `src/MarketFactory.sol` (+ OZ `Ownable2Step`); factory tests
+(permissionless creation, isolation, curation access control, 2-step ownership);
+`script/DeployFactory.s.sol`. `LendingPool` is unchanged (the factory just calls its
+`Config` constructor).

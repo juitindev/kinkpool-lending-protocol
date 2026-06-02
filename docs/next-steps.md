@@ -24,9 +24,10 @@ fully green:
       withdraw collateral, liquidate) fail closed when the oracle is stale/invalid
       ✅ (Increment 2); plus the optional, strictly-bounded pause guardian (immutable, may
       be address(0); pauses supply/borrow only, never exits) ✅ Increment 4.
-- [ ] **P5. Multi-market** — a permissioned `MarketFactory` + on-chain registry deploys
-      isolated, individually-immutable markets. The factory owner can only CREATE markets,
-      never alter or pause existing ones. Isolation documented (no cross-collateral).
+- [x] **P5. Multi-market** — a `MarketFactory` + on-chain registry deploys isolated,
+      individually-immutable markets. Creation is **permissionless** (no trust added); the
+      `Ownable2Step` owner controls only an **advisory `isCurated` flag** with zero effect
+      on market behavior or funds. Isolation documented (no cross-collateral). ✅ Increment 5.
 - [ ] **P6. Hardening sweep** — full NatSpec on all external/public surfaces, richer
       events, gas/storage optimization, and a deeper invariant/fuzz suite covering every
       new feature.
@@ -105,6 +106,12 @@ change parameters. The oracle circuit-breaker half of P4 already shipped in Incr
 (`pauseGuardian`, `paused`, `pause`/`unpause`, `whenNotPaused` on supply/borrow),
 ILendingPool events, all Config call sites, pause tests, invariant handler pause action.
 
+### Increment 5 — Multi-market factory + curated registry (P5)  ·  STATUS: DONE ✅ (+10 tests, 137 total)
+**Decision.** `MarketFactory` with PERMISSIONLESS `createMarket(Config)` (records markets in
+`allMarkets`/`isMarket`, emits `MarketCreated`); `Ownable2Step` owner controls only an
+advisory `isCurated[pool]` flag (frontend signal, zero effect on markets/funds). Markets are
+isolated and immutable. **Trust:** owner toggles a label only. **Files:** `MarketFactory.sol`
+(+ OZ Ownable2Step), factory tests, `DeployFactory.s.sol`. LendingPool unchanged.
+
 ### Remaining increments (planned)
-- **Increment 5 — Multi-market factory + registry (P5).**
 - **Increment 6 — Hardening: NatSpec, gas, events, deeper invariants, docs/deploy (P6/P7).**
