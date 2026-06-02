@@ -49,6 +49,8 @@ contract DeployChainlink is Script {
         uint256 cf = vm.envOr("POOL_COLLATERAL_FACTOR", uint256(0.75e18));
         uint256 bonus = vm.envOr("POOL_LIQUIDATION_BONUS", uint256(1.08e18));
         uint256 reserve = vm.envOr("POOL_RESERVE_FACTOR", uint256(0.1e18));
+        uint256 closeFactor = vm.envOr("POOL_CLOSE_FACTOR", uint256(0.5e18));
+        uint256 liquidationFee = vm.envOr("POOL_LIQUIDATION_FEE", uint256(0.02e18));
 
         vm.startBroadcast();
 
@@ -62,14 +64,18 @@ contract DeployChainlink is Script {
         );
         irm = new InterestRateModel(baseRate, slope1, slope2, kink);
         pool = new LendingPool(
-            IERC20(borrowAsset),
-            IERC20(collateralAsset),
-            irm,
-            IPriceOracle(address(oracle)),
-            cf,
-            bonus,
-            reserve,
-            reserveRecipient
+            LendingPool.Config({
+                borrowAsset: IERC20(borrowAsset),
+                collateralAsset: IERC20(collateralAsset),
+                rateModel: irm,
+                oracle: IPriceOracle(address(oracle)),
+                collateralFactor: cf,
+                liquidationBonus: bonus,
+                reserveFactor: reserve,
+                reserveRecipient: reserveRecipient,
+                closeFactor: closeFactor,
+                liquidationFee: liquidationFee
+            })
         );
 
         vm.stopBroadcast();

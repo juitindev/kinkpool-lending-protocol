@@ -34,6 +34,8 @@ contract Deploy is Script {
     uint256 constant DEFAULT_COLLATERAL_FACTOR = 0.75e18; // 75% LTV
     uint256 constant DEFAULT_LIQUIDATION_BONUS = 1.08e18; // +8% to liquidators
     uint256 constant DEFAULT_RESERVE_FACTOR = 0.1e18; // 10% reserve cut
+    uint256 constant DEFAULT_CLOSE_FACTOR = 0.5e18; // 50% max repay per liquidation
+    uint256 constant DEFAULT_LIQUIDATION_FEE = 0.02e18; // 2% protocol cut of seized collateral
 
     uint256 constant DEFAULT_ORACLE_PRICE = 2_000e18; // WETH = 2000 USDC
 
@@ -65,14 +67,18 @@ contract Deploy is Script {
         d.oracle = new MockPriceOracle(price);
         d.rateModel = new InterestRateModel(baseRate, slope1, slope2, kink);
         d.pool = new LendingPool(
-            IERC20(address(d.usdc)),
-            IERC20(address(d.weth)),
-            d.rateModel,
-            d.oracle,
-            cf,
-            bonus,
-            reserve,
-            reserveRecipient
+            LendingPool.Config({
+                borrowAsset: IERC20(address(d.usdc)),
+                collateralAsset: IERC20(address(d.weth)),
+                rateModel: d.rateModel,
+                oracle: d.oracle,
+                collateralFactor: cf,
+                liquidationBonus: bonus,
+                reserveFactor: reserve,
+                reserveRecipient: reserveRecipient,
+                closeFactor: _envOr("POOL_CLOSE_FACTOR", DEFAULT_CLOSE_FACTOR),
+                liquidationFee: _envOr("POOL_LIQUIDATION_FEE", DEFAULT_LIQUIDATION_FEE)
+            })
         );
 
         vm.stopBroadcast();

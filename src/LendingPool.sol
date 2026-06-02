@@ -59,6 +59,12 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
     ///         (stranded, exactly the MVP behavior). It is a bounded trust seam: it can
     ///         touch ONLY reserves, never parameters, pause, or supplier/borrower principal.
     address public immutable reserveRecipient;
+    /// @notice Max fraction of a borrower's debt repayable in one liquidation (WAD, (0,1e18]).
+    ///         `1e18` allows a full close. Bypassed when the position is underwater.
+    uint256 public immutable closeFactor;
+    /// @notice Protocol's share of seized collateral, taken from the liquidator's bonus
+    ///         (WAD, [0, 1e18)). Accrues to `collateralReserves`.
+    uint256 public immutable liquidationFee;
 
     /* ──────────────────────────── mutable state ───────────────────────────── */
 
@@ -76,6 +82,9 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
     ///         Realized (not index-scaled): the reserve cut of interest accumulates here
     ///         and is withdrawable by `reserveRecipient` up to the liquid `cash`.
     uint256 public totalReserves;
+    /// @notice Accrued protocol reserves denominated in the COLLATERAL asset, from the
+    ///         liquidation fee. Withdrawable by `reserveRecipient` up to the free collateral.
+    uint256 public collateralReserves;
 
     mapping(address => uint256) public scaledSupplyOf;
     mapping(address => uint256) public scaledBorrowOf;
@@ -88,6 +97,8 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
     error InvalidCollateralFactor();
     error InvalidLiquidationBonus();
     error InvalidReserveFactor();
+    error InvalidCloseFactor();
+    error InvalidLiquidationFee();
     error NonStandardDecimals();
     error InsufficientLiquidity();
     error InsufficientSupplyBalance();
@@ -99,48 +110,60 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
     error NotReserveRecipient();
     error InsufficientReserves();
 
-    /// @param borrowAsset_       ERC20 supplied/borrowed (18-decimal in MVP).
-    /// @param collateralAsset_   ERC20 posted as collateral (18-decimal in MVP).
-    /// @param rateModel_         Kinked interest-rate model.
-    /// @param oracle_            Price oracle (MVP trust seam).
-    /// @param collateralFactor_  LTV cap, WAD in (0, 1e18).
-    /// @param liquidationBonus_  Liquidator bonus, WAD ≥ 1e18.
-    /// @param reserveFactor_     Reserve cut of interest, WAD in [0, 1e18).
-    /// @param reserveRecipient_  Fixed reserve beneficiary; `address(0)` ⇒ no treasury.
-    constructor(
-        IERC20 borrowAsset_,
-        IERC20 collateralAsset_,
-        IInterestRateModel rateModel_,
-        IPriceOracle oracle_,
-        uint256 collateralFactor_,
-        uint256 liquidationBonus_,
-        uint256 reserveFactor_,
-        address reserveRecipient_
-    ) {
+    /// @notice Immutable deployment configuration for a market. Grouped into a struct so the
+    ///         constructor stays readable and the `MarketFactory` can pass it through.
+    /// @param borrowAsset       ERC20 supplied/borrowed (18-decimal).
+    /// @param collateralAsset   ERC20 posted as collateral (18-decimal).
+    /// @param rateModel         Kinked interest-rate model.
+    /// @param oracle            Price oracle (mock or Chainlink adapter).
+    /// @param collateralFactor  LTV cap, WAD in (0, 1e18).
+    /// @param liquidationBonus  Liquidator bonus, WAD ≥ 1e18.
+    /// @param reserveFactor     Reserve cut of interest, WAD in [0, 1e18).
+    /// @param reserveRecipient  Fixed reserve beneficiary; `address(0)` ⇒ no treasury.
+    /// @param closeFactor       Max fraction of debt per liquidation, WAD in (0, 1e18].
+    /// @param liquidationFee    Protocol share of seized collateral, WAD in [0, 1e18).
+    struct Config {
+        IERC20 borrowAsset;
+        IERC20 collateralAsset;
+        IInterestRateModel rateModel;
+        IPriceOracle oracle;
+        uint256 collateralFactor;
+        uint256 liquidationBonus;
+        uint256 reserveFactor;
+        address reserveRecipient;
+        uint256 closeFactor;
+        uint256 liquidationFee;
+    }
+
+    constructor(Config memory c) {
         if (
-            address(borrowAsset_) == address(0) || address(collateralAsset_) == address(0)
-                || address(rateModel_) == address(0) || address(oracle_) == address(0)
+            address(c.borrowAsset) == address(0) || address(c.collateralAsset) == address(0)
+                || address(c.rateModel) == address(0) || address(c.oracle) == address(0)
         ) revert ZeroAddress();
-        if (collateralFactor_ == 0 || collateralFactor_ >= WAD) revert InvalidCollateralFactor();
-        if (liquidationBonus_ < WAD) revert InvalidLiquidationBonus();
-        if (reserveFactor_ >= WAD) revert InvalidReserveFactor();
+        if (c.collateralFactor == 0 || c.collateralFactor >= WAD) revert InvalidCollateralFactor();
+        if (c.liquidationBonus < WAD) revert InvalidLiquidationBonus();
+        if (c.reserveFactor >= WAD) revert InvalidReserveFactor();
+        if (c.closeFactor == 0 || c.closeFactor > WAD) revert InvalidCloseFactor();
+        if (c.liquidationFee >= WAD) revert InvalidLiquidationFee();
 
         // MVP math assumes 18-decimal assets; reject anything else up front so the
         // documented simplification can never be silently violated on deployment.
         if (
-            IERC20Metadata(address(borrowAsset_)).decimals() != 18
-                || IERC20Metadata(address(collateralAsset_)).decimals() != 18
+            IERC20Metadata(address(c.borrowAsset)).decimals() != 18
+                || IERC20Metadata(address(c.collateralAsset)).decimals() != 18
         ) revert NonStandardDecimals();
 
-        borrowAsset = borrowAsset_;
-        collateralAsset = collateralAsset_;
-        rateModel = rateModel_;
-        oracle = oracle_;
-        collateralFactor = collateralFactor_;
-        liquidationBonus = liquidationBonus_;
-        reserveFactor = reserveFactor_;
+        borrowAsset = c.borrowAsset;
+        collateralAsset = c.collateralAsset;
+        rateModel = c.rateModel;
+        oracle = c.oracle;
+        collateralFactor = c.collateralFactor;
+        liquidationBonus = c.liquidationBonus;
+        reserveFactor = c.reserveFactor;
         // May be address(0): reserves then accrue but are permanently unwithdrawable.
-        reserveRecipient = reserveRecipient_;
+        reserveRecipient = c.reserveRecipient;
+        closeFactor = c.closeFactor;
+        liquidationFee = c.liquidationFee;
 
         supplyIndex = WAD;
         borrowIndex = WAD;
@@ -339,11 +362,15 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
     /* ────────────────────────────── liquidation ───────────────────────────── */
 
     /// @inheritdoc ILendingPool
-    /// @notice Repay an unhealthy borrower's debt and seize their collateral at a bonus.
-    /// @dev Close factor is 100% in the MVP: a single call may repay up to the full debt.
-    ///      The liquidator supplies `repayAmount` of the borrow asset and receives
-    ///      collateral worth `repayAmount · liquidationBonus`, capped at the borrower's
-    ///      collateral (the cap is the MVP's bad-debt boundary — see README).
+    /// @notice Repay part of an unhealthy borrower's debt and seize their collateral at a
+    ///         bonus, minus a protocol liquidation fee.
+    /// @dev One call may repay at most `closeFactor · debt` (the requested amount is clamped
+    ///      to that cap), EXCEPT when the position is underwater (`collateralValue ≤ debt`),
+    ///      where the cap is bypassed for a full close so toxic positions can be cleared.
+    ///      The liquidator pays `repay` of the borrow asset and receives
+    ///      `seize − protocolCut` of collateral, where `seize = repay · bonus / price`
+    ///      (capped at the borrower's collateral) and `protocolCut = seize · liquidationFee`
+    ///      accrues to `collateralReserves`.
     function liquidate(address borrower, uint256 repayAmount) external nonReentrant {
         if (repayAmount == 0) revert ZeroAmount();
         if (borrower == msg.sender) revert SelfLiquidation();
@@ -353,48 +380,62 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
 
         uint256 debt = _borrowBalance(borrower);
         if (debt == 0) revert NoDebt();
-        uint256 toRepay = repayAmount > debt ? debt : repayAmount;
 
         uint256 price = oracle.getPrice();
+        uint256 toRepay;
+        uint256 seize;
+        {
+            uint256 borrowerCollateral = collateralOf[borrower];
+            // Close-factor cap: at most `closeFactor · debt` per call, unless the position is
+            // underwater (collateral worth ≤ debt) in which case a full close is allowed.
+            uint256 collateralValue = borrowerCollateral.mulDiv(price, WAD);
+            uint256 maxRepay = collateralValue <= debt ? debt : closeFactor.mulDiv(debt, WAD);
+            toRepay = repayAmount > maxRepay ? maxRepay : repayAmount;
 
-        // Collateral to seize = repay value · bonus / price, rounded DOWN (protocol-favorable
-        // toward the borrower's remaining estate; liquidator gets no more than entitled).
-        uint256 seize =
-            toRepay.mulDiv(liquidationBonus, WAD).mulDiv(WAD, price, Math.Rounding.Floor);
+            // Collateral to seize = repay value · bonus / price, rounded DOWN (favorable to
+            // the borrower's remaining estate; liquidator gets no more than entitled).
+            seize = toRepay.mulDiv(liquidationBonus, WAD).mulDiv(WAD, price, Math.Rounding.Floor);
 
-        uint256 borrowerCollateral = collateralOf[borrower];
-        if (seize > borrowerCollateral) {
-            // Not enough collateral to honor the full bonus: seize all of it and scale the
-            // repayment down to match, so the liquidator never overpays for what they get.
-            seize = borrowerCollateral;
-            // repay = seize · price / bonus  (inverse of the seize formula), rounded DOWN
-            // so the repaid debt reduction never exceeds the collateral handed over.
-            toRepay = seize.mulDiv(price, WAD).mulDiv(WAD, liquidationBonus, Math.Rounding.Floor);
-            if (toRepay > debt) toRepay = debt;
+            if (seize > borrowerCollateral) {
+                // Not enough collateral to honor the full bonus: seize all of it and scale
+                // the repayment down to match, so the liquidator never overpays.
+                seize = borrowerCollateral;
+                // repay = seize · price / bonus (inverse of the seize formula), rounded DOWN
+                // so the repaid debt reduction never exceeds the collateral handed over.
+                toRepay =
+                    seize.mulDiv(price, WAD).mulDiv(WAD, liquidationBonus, Math.Rounding.Floor);
+                if (toRepay > debt) toRepay = debt;
+            }
         }
 
-        // ── effects ──
-        // Burn the borrower's debt shares for the repaid portion (rounded down).
-        uint256 scaledRepaid;
-        if (toRepay >= debt) {
-            scaledRepaid = scaledBorrowOf[borrower];
-            scaledBorrowOf[borrower] = 0;
-            toRepay = debt;
-        } else {
-            scaledRepaid = toRepay.mulDiv(WAD, borrowIndex, Math.Rounding.Floor);
-            scaledBorrowOf[borrower] -= scaledRepaid;
+        // Protocol fee: a share of the seized collateral, taken from the liquidator's bonus
+        // and rounded DOWN (the liquidator nets the remainder).
+        uint256 protocolCut = seize.mulDiv(liquidationFee, WAD, Math.Rounding.Floor);
+
+        // ── effects ── Burn the borrower's debt shares for the repaid portion (round down).
+        {
+            uint256 scaledRepaid;
+            if (toRepay >= debt) {
+                scaledRepaid = scaledBorrowOf[borrower];
+                scaledBorrowOf[borrower] = 0;
+                toRepay = debt;
+            } else {
+                scaledRepaid = toRepay.mulDiv(WAD, borrowIndex, Math.Rounding.Floor);
+                scaledBorrowOf[borrower] -= scaledRepaid;
+            }
+            totalScaledBorrow -= scaledRepaid;
         }
-        totalScaledBorrow -= scaledRepaid;
-        collateralOf[borrower] = borrowerCollateral - seize;
+        collateralOf[borrower] -= seize;
+        collateralReserves += protocolCut;
 
         // ── interactions ──
-        // Liquidator pays the (clamped) debt, then receives the seized collateral.
+        // Liquidator pays the (clamped) debt, then receives the seized collateral net of fee.
         uint256 received = _pull(borrowAsset, msg.sender, toRepay);
-        // `received` should equal `toRepay`; if a fee-on-transfer token under-delivers we
-        // still only credited the debt reduction computed above. Forward the actual value.
-        collateralAsset.safeTransfer(msg.sender, seize);
+        // `received` should equal `toRepay`; a fee-on-transfer token under-delivering only
+        // means less debt was actually covered — we forward the true value in the event.
+        collateralAsset.safeTransfer(msg.sender, seize - protocolCut);
 
-        emit Liquidate(msg.sender, borrower, received, seize);
+        emit Liquidate(msg.sender, borrower, received, seize - protocolCut, protocolCut);
     }
 
     /* ────────────────────────────── reserves ──────────────────────────────── */
@@ -425,6 +466,23 @@ contract LendingPool is ILendingPool, ReentrancyGuard {
         borrowAsset.safeTransfer(reserveRecipient, toWithdraw);
 
         emit ReservesWithdrawn(reserveRecipient, toWithdraw);
+    }
+
+    /// @inheritdoc ILendingPool
+    /// @notice Withdraw accrued collateral-asset reserves (the liquidation fee) to the
+    ///         `reserveRecipient`. Pass `type(uint256).max` to sweep all of them.
+    /// @dev Bounded to `collateralReserves`, which by construction is the protocol's own
+    ///      collateral and is never part of any borrower's `collateralOf`, so this can never
+    ///      touch user collateral.
+    function withdrawCollateralReserves(uint256 amount) external nonReentrant onlyReserveRecipient {
+        uint256 reserves = collateralReserves;
+        uint256 toWithdraw = amount > reserves ? reserves : amount;
+        if (toWithdraw == 0) revert ZeroAmount();
+
+        collateralReserves = reserves - toWithdraw;
+        collateralAsset.safeTransfer(reserveRecipient, toWithdraw);
+
+        emit CollateralReservesWithdrawn(reserveRecipient, toWithdraw);
     }
 
     /* ─────────────────────────────── views ────────────────────────────────── */

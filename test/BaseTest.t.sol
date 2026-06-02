@@ -22,6 +22,8 @@ abstract contract BaseTest is Test {
     uint256 internal constant CF = 0.75e18; // 75% LTV
     uint256 internal constant LIQ_BONUS = 1.08e18; // +8%
     uint256 internal constant RESERVE = 0.1e18; // 10%
+    uint256 internal constant CLOSE_FACTOR = 1e18; // 100% (MVP full-close default)
+    uint256 internal constant LIQ_FEE = 0; // no protocol liquidation fee by default
 
     // Initial WETH price: $2000 per WETH, USDC = $1 → 2000e18.
     uint256 internal constant INIT_PRICE = 2000e18;
@@ -44,16 +46,7 @@ abstract contract BaseTest is Test {
         weth = new MockERC20("Mock WETH", "WETH", 18);
         oracle = new MockPriceOracle(INIT_PRICE);
         irm = new InterestRateModel(BASE, SLOPE1, SLOPE2, KINK);
-        pool = new LendingPool(
-            IERC20(address(usdc)),
-            IERC20(address(weth)),
-            irm,
-            oracle,
-            CF,
-            LIQ_BONUS,
-            RESERVE,
-            treasury
-        );
+        pool = new LendingPool(_config(CLOSE_FACTOR, LIQ_FEE));
 
         // Fund actors generously.
         usdc.mint(supplier, 1_000_000e18);
@@ -65,6 +58,26 @@ abstract contract BaseTest is Test {
     }
 
     /* ───────────────────────────── helpers ────────────────────────────────── */
+
+    /// @dev Build the standard market config with overridable close factor / liquidation fee.
+    function _config(uint256 closeFactor, uint256 liquidationFee)
+        internal
+        view
+        returns (LendingPool.Config memory)
+    {
+        return LendingPool.Config({
+            borrowAsset: IERC20(address(usdc)),
+            collateralAsset: IERC20(address(weth)),
+            rateModel: irm,
+            oracle: oracle,
+            collateralFactor: CF,
+            liquidationBonus: LIQ_BONUS,
+            reserveFactor: RESERVE,
+            reserveRecipient: treasury,
+            closeFactor: closeFactor,
+            liquidationFee: liquidationFee
+        });
+    }
 
     function _supply(address who, uint256 amount) internal {
         vm.startPrank(who);

@@ -20,12 +20,14 @@ interface ILendingPool {
         address indexed liquidator,
         address indexed borrower,
         uint256 repaidAmount,
-        uint256 seizedCollateral
+        uint256 seizedCollateral,
+        uint256 protocolFee
     );
     event AccrueInterest(
         uint256 borrowIndex, uint256 supplyIndex, uint256 interestAccrued, uint256 reserveAccrued
     );
     event ReservesWithdrawn(address indexed recipient, uint256 amount);
+    event CollateralReservesWithdrawn(address indexed recipient, uint256 amount);
 
     /* ─────────────────────────── Mutations ──────────────────────────── */
     function supply(uint256 amount) external;
@@ -38,6 +40,7 @@ interface ILendingPool {
     function liquidate(address borrower, uint256 repayAmount) external;
     function accrueInterest() external;
     function withdrawReserves(uint256 amount) external;
+    function withdrawCollateralReserves(uint256 amount) external;
 
     /* ───────────────────────────── Views ────────────────────────────── */
     function supplyBalance(address user) external view returns (uint256);

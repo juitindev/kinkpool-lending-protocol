@@ -113,6 +113,12 @@ contract Handler is Test {
         vm.prank(treasury);
         try pool.withdrawReserves(amount) {} catch {}
     }
+
+    function withdrawCollateralReserves(uint256 amount) external {
+        amount = bound(amount, 1, 1e24);
+        vm.prank(treasury);
+        try pool.withdrawCollateralReserves(amount) {} catch {}
+    }
 }
 
 /// @notice Protocol-level invariants checked against the handler's random action sequences.
@@ -133,14 +139,18 @@ contract LendingPoolInvariantTest is StdInvariant, Test {
         irm = new InterestRateModel(0, 0.04e18, 0.75e18, 0.8e18);
         address treasury = makeAddr("treasury");
         pool = new LendingPool(
-            IERC20(address(usdc)),
-            IERC20(address(weth)),
-            irm,
-            oracle,
-            0.75e18,
-            1.08e18,
-            0.1e18,
-            treasury
+            LendingPool.Config({
+                borrowAsset: IERC20(address(usdc)),
+                collateralAsset: IERC20(address(weth)),
+                rateModel: irm,
+                oracle: oracle,
+                collateralFactor: 0.75e18,
+                liquidationBonus: 1.08e18,
+                reserveFactor: 0.1e18,
+                reserveRecipient: treasury,
+                closeFactor: 0.5e18, // partial liquidations under fuzz
+                liquidationFee: 0.02e18 // 2% protocol liquidation fee → collateralReserves
+            })
         );
 
         // The handler owns the oracle so it can move the price during fuzzing, and knows the
@@ -170,11 +180,10 @@ contract LendingPoolInvariantTest is StdInvariant, Test {
         assertGe(pool.supplyIndex(), WAD);
     }
 
-    /// @notice The pool always physically holds at least the collateral it has credited
-    ///         (collateral is never lent out or rehypothecated).
+    /// @notice The pool always physically holds at least the collateral it has credited to
+    ///         borrowers PLUS the protocol's own collateral reserves (never rehypothecated).
     function invariant_collateralBacked() public view {
-        // Sum of credited collateral cannot exceed the pool's WETH balance.
-        uint256 credited;
+        uint256 credited = pool.collateralReserves();
         for (uint256 i = 0; i < 3; i++) {
             credited += pool.collateralOf(handler.actors(i));
         }

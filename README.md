@@ -159,10 +159,17 @@ interactions**, with `SafeERC20` transfers and rounding always in the protocol's
 | `supply` / `withdraw`      | lend the borrow asset / redeem it with accrued interest        |
 | `depositCollateral` / `withdrawCollateral` | post / remove collateral (must stay healthy)   |
 | `borrow` / `repay`         | draw a loan against collateral / repay it (`max` repays in full) |
-| `liquidate`                | repay an unhealthy borrower's debt and seize collateral at a bonus |
+| `liquidate`                | repay up to `closeFactor` of an unhealthy borrower's debt and seize collateral at a bonus (minus a protocol fee) |
 
 Inbound transfers are measured by **balance delta**, so a fee-on-transfer token can never
 desync the pool's internal accounting (verified in tests).
+
+**Liquidations are configurable and partial.** Each liquidation may repay at most
+`closeFactor · debt` (e.g. 50%), spreading liquidations and softening the borrower penalty;
+the cap is bypassed when a position is underwater (`collateralValue ≤ debt`) so toxic
+positions can be fully cleared. A protocol `liquidationFee` takes a share of the seized
+collateral (out of the liquidator's bonus) into `collateralReserves`, withdrawable by the
+treasury. Both `closeFactor` and `liquidationFee` are immutable, fixed at deploy.
 
 ---
 
@@ -179,7 +186,7 @@ src/
 ├── oracle/MockPriceOracle.sol     # owner-settable price — the MVP trust seam
 └── mocks/MockERC20.sol            # 18-decimal faucet token (USDC/WETH stand-ins)
 
-test/                              # 87 tests: unit, scenario, fuzz, stateful invariants
+test/                              # 120 tests: unit, scenario, fuzz, stateful invariants
 script/Deploy.s.sol                # Sepolia-ready deployment
 docs/                              # architecture.md (as-built) + iteration notes
 ```
@@ -201,7 +208,7 @@ forge install OpenZeppelin/openzeppelin-contracts@v5.1.0
 
 # 3. build & test
 forge build
-forge test            # 87 tests
+forge test            # 120 tests
 forge coverage        # InterestRateModel 100%; LendingPool ~97% lines
 ```
 
@@ -242,7 +249,7 @@ A suggested demo loop: supply USDC → post WETH → borrow → lower the oracle
   withdrawable only by the fixed, immutable `reserveRecipient` (treasury), capped at the
   reserve balance and liquid cash. Interest is credited to suppliers/reserves from the
   *realized* debt-value delta, so the conservation identities hold exactly under fuzzing.
-- **Coverage:** 87 tests including stateful invariants (solvency / no money printed,
+- **Coverage:** 120 tests including stateful invariants (solvency / no money printed,
   reserve conservation, monotonic indices, collateral fully backed) run over 128k
   randomized calls per invariant, holding exactly with no rounding tolerance.
 

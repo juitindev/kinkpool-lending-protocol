@@ -17,9 +17,9 @@ fully green:
 - [x] **P2. Real oracle adapter** — `ChainlinkPriceOracle` implementing `IPriceOracle`,
       with decimal normalization, staleness/heartbeat checks, positive-price and bounds
       validation; fail-closed on bad data. Mock aggregator for tests. ✅ Increment 2.
-- [ ] **P3. Configurable partial liquidations** — immutable `closeFactor` caps how much of
+- [x] **P3. Configurable partial liquidations** — immutable `closeFactor` caps how much of
       a position one liquidation may repay; a protocol liquidation fee is routed to
-      reserves; full-close path for dust/bad-debt positions.
+      reserves; full-close path for dust/bad-debt positions. ✅ Increment 3.
 - [~] **P4. Oracle circuit-breaker integration** — risk-sensitive actions (borrow,
       withdraw collateral, liquidate) fail closed when the oracle is stale/invalid
       ✅ (delivered by the fail-closed Chainlink adapter in Increment 2); REMAINING: the
@@ -87,8 +87,16 @@ halt while `supply`/`repay` keep working — this also advances P4's circuit-bre
 (documented). **Files:** `AggregatorV3Interface`, `ChainlinkPriceOracle`,
 `MockChainlinkAggregator`, tests. `LendingPool` untouched.
 
+### Increment 3 — Configurable partial liquidations + liquidation fee (P3)  ·  STATUS: DONE ✅ (+11 tests, 120 total; via_ir enabled)
+**Decision.** Immutable `closeFactor` caps each liquidation to `closeFactor·debt`
+(`1e18` = MVP full-close); underwater positions (`collateralValue ≤ debt`) bypass the cap
+for full close. Immutable `liquidationFee` takes a share of seized collateral into a new
+`collateralReserves` (collateral-asset units), withdrawable by the same `reserveRecipient`
+via `withdrawCollateralReserves`. Refactor the `LendingPool` constructor to a `Config`
+struct (8→10 params; the factory will reuse it). No new trust assumption; all params stay
+immutable. Strengthen the collateral-backing invariant to include `collateralReserves`.
+
 ### Remaining increments (planned)
-- **Increment 3 — Configurable partial liquidations + liquidation fee (P3).**
 - **Increment 4 — Oracle circuit-breaker + bounded pause guardian (P4).**
 - **Increment 5 — Multi-market factory + registry (P5).**
 - **Increment 6 — Hardening: NatSpec, gas, events, deeper invariants, docs/deploy (P6/P7).**

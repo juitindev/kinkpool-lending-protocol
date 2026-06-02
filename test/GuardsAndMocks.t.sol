@@ -34,14 +34,39 @@ contract GuardsAndMocksTest is Test {
         uint256 reserve
     ) internal returns (LendingPool) {
         return new LendingPool(
-            IERC20(borrowAsset),
-            IERC20(collateralAsset),
-            InterestRateModel(rateModel),
-            MockPriceOracle(oracle_),
-            cf,
-            bonus,
-            reserve,
-            address(0xBEEF) // reserveRecipient (treasury)
+            LendingPool.Config({
+                borrowAsset: IERC20(borrowAsset),
+                collateralAsset: IERC20(collateralAsset),
+                rateModel: InterestRateModel(rateModel),
+                oracle: MockPriceOracle(oracle_),
+                collateralFactor: cf,
+                liquidationBonus: bonus,
+                reserveFactor: reserve,
+                reserveRecipient: address(0xBEEF),
+                closeFactor: 1e18,
+                liquidationFee: 0
+            })
+        );
+    }
+
+    /// @dev Deploy with explicit close factor / liquidation fee (valid base otherwise).
+    function _deployLiq(uint256 closeFactor, uint256 liquidationFee)
+        internal
+        returns (LendingPool)
+    {
+        return new LendingPool(
+            LendingPool.Config({
+                borrowAsset: IERC20(address(usdc)),
+                collateralAsset: IERC20(address(weth)),
+                rateModel: irm,
+                oracle: oracle,
+                collateralFactor: 0.75e18,
+                liquidationBonus: 1.08e18,
+                reserveFactor: 0.1e18,
+                reserveRecipient: address(0xBEEF),
+                closeFactor: closeFactor,
+                liquidationFee: liquidationFee
+            })
         );
     }
 
@@ -95,6 +120,26 @@ contract GuardsAndMocksTest is Test {
         _deploy(
             address(sixDec), address(weth), address(irm), address(oracle), 0.75e18, 1.08e18, 0.1e18
         );
+    }
+
+    function test_ctor_revertsZeroCloseFactor() public {
+        vm.expectRevert(LendingPool.InvalidCloseFactor.selector);
+        _deployLiq(0, 0);
+    }
+
+    function test_ctor_revertsCloseFactorAboveOne() public {
+        vm.expectRevert(LendingPool.InvalidCloseFactor.selector);
+        _deployLiq(WAD + 1, 0);
+    }
+
+    function test_ctor_acceptsFullCloseFactor() public {
+        LendingPool p = _deployLiq(WAD, 0); // 100% close is valid
+        assertEq(p.closeFactor(), WAD);
+    }
+
+    function test_ctor_revertsLiquidationFeeTooHigh() public {
+        vm.expectRevert(LendingPool.InvalidLiquidationFee.selector);
+        _deployLiq(0.5e18, WAD);
     }
 
     /* ──────────────────────────── MockPriceOracle ─────────────────────────── */

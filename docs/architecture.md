@@ -438,3 +438,48 @@ feed; a too-long heartbeat weakens staleness protection, a too-short one risks f
 `src/oracle/ChainlinkPriceOracle.sol`, `src/mocks/MockChainlinkAggregator.sol`, and tests.
 `LendingPool` is untouched (consumes `IPriceOracle` already). Deploy script gains an
 optional Chainlink wiring path.
+
+## II.3 Increment 3 — Configurable partial liquidations + protocol liquidation fee
+
+**What.** Replace the MVP's fixed 100% close factor with an immutable, configurable
+`closeFactor`, and route a protocol `liquidationFee` (a share of seized collateral) to a
+new collateral-denominated reserve. Also refactor the `LendingPool` constructor to take a
+`Config` struct (it had grown to 8 params and is about to gain 2 more; a struct is clearer
+and the Increment-5 factory will reuse it).
+
+**Why production needs it.** A 100% close factor lets a single liquidator seize a whole
+position on a momentary dip — bad for borrowers and centralizing for liquidators.
+Production lending caps each liquidation to a fraction of the debt (Compound/Aave do ~50%),
+which spreads liquidations and softens the borrower penalty. A protocol liquidation fee is
+standard real revenue and aligns the protocol with healthy liquidations.
+
+**Design.**
+- **`closeFactor` (WAD, (0, 1e18]).** One liquidation may repay at most `closeFactor·debt`.
+  `1e18` reproduces the MVP full-close. The requested `repayAmount` is clamped to this cap
+  (friendly, no revert).
+- **Underwater full-close exception.** When a position is underwater
+  (`collateralValue ≤ debt`, i.e. bad-debt territory), the close factor is bypassed and up
+  to the full debt may be repaid, so liquidators can clear toxic positions before they rot.
+  This uses the price already read in `liquidate`.
+- **`liquidationFee` (WAD, [0, 1e18)).** Of the collateral seized at the bonus, the protocol
+  keeps `seize·liquidationFee` as `collateralReserves` (collateral-asset units); the
+  liquidator nets `seize − protocolCut`. The borrower loses the same total `seize` either
+  way — the fee comes out of the liquidator's bonus (Compound's `protocolSeizeShare` model),
+  so the bonus must exceed the fee to keep liquidations attractive (a deploy-time concern).
+- **`collateralReserves` + `withdrawCollateralReserves`.** Mirror of the borrow-asset
+  reserve path, in the collateral asset, withdrawable only by the same immutable
+  `reserveRecipient`, capped at `collateralReserves` and the pool's free collateral balance.
+- **`Config` struct constructor.** `LendingPool(Config{borrowAsset, collateralAsset,
+  rateModel, oracle, collateralFactor, liquidationBonus, reserveFactor, reserveRecipient,
+  closeFactor, liquidationFee})`. Same immutability guarantees; just a readable constructor.
+
+**New trust assumption.** None beyond Increment 1's `reserveRecipient` (it now also pulls
+collateral reserves). No new admin powers; all params remain immutable.
+
+**New invariant.** Collateral backing strengthened to
+`Σ collateralOf + collateralReserves ≤ collateralAsset.balanceOf(pool)`.
+
+**Scope of change.** `LendingPool` (struct ctor, liquidate math, collateral reserves);
+`ILendingPool` (events + `withdrawCollateralReserves`/`collateralReserves` surface); all
+deploy/test call sites (now build a `Config`); new liquidation tests; invariant handler
+gains collateral-reserve withdrawal.

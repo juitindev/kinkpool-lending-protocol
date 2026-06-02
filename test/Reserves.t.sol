@@ -153,7 +153,18 @@ contract ReservesTest is BaseTest {
         MockPriceOracle o = new MockPriceOracle(INIT_PRICE);
         InterestRateModel m = new InterestRateModel(BASE, SLOPE1, SLOPE2, KINK);
         LendingPool p = new LendingPool(
-            IERC20(address(u)), IERC20(address(w)), m, o, CF, LIQ_BONUS, RESERVE, address(0)
+            LendingPool.Config({
+                borrowAsset: IERC20(address(u)),
+                collateralAsset: IERC20(address(w)),
+                rateModel: m,
+                oracle: o,
+                collateralFactor: CF,
+                liquidationBonus: LIQ_BONUS,
+                reserveFactor: RESERVE,
+                reserveRecipient: address(0),
+                closeFactor: 1e18,
+                liquidationFee: 0
+            })
         );
         assertEq(p.reserveRecipient(), address(0));
 

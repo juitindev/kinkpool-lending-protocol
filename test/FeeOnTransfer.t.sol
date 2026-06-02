@@ -47,14 +47,18 @@ contract FeeOnTransferTest is Test {
         oracle = new MockPriceOracle(2_000e18);
         irm = new InterestRateModel(0, 0.04e18, 0.75e18, 0.8e18);
         pool = new LendingPool(
-            IERC20(address(fUsdc)),
-            IERC20(address(weth)),
-            irm,
-            oracle,
-            0.75e18,
-            1.08e18,
-            0.1e18,
-            address(0xBEEF)
+            LendingPool.Config({
+                borrowAsset: IERC20(address(fUsdc)),
+                collateralAsset: IERC20(address(weth)),
+                rateModel: irm,
+                oracle: oracle,
+                collateralFactor: 0.75e18,
+                liquidationBonus: 1.08e18,
+                reserveFactor: 0.1e18,
+                reserveRecipient: address(0xBEEF),
+                closeFactor: 1e18,
+                liquidationFee: 0
+            })
         );
         fUsdc.mint(supplier, 1_000_000e18);
     }
